@@ -1,6 +1,8 @@
 # `CosmoRattle` — Cosmology MCMC Library in Rattle
 
-A high-performance, hybrid-verified Markov Chain Monte Carlo (MCMC) library for cosmological parameter inference, built for Anthropic's **Rattle** language (`anthropics/rattle`) with an agent-first layout (`AGENTS.md`, `CLAUDE.md`, `skills/cosmo-rattle/SKILL.md`), a bit-exact **Python/NumPy** mirror, and **Cobaya / GetDist** cross-validation.
+A high-performance, hybrid-verified Markov Chain Monte Carlo (MCMC) library and compiled CLI for cosmological parameter inference, built for Anthropic's **Rattle** language (`anthropics/rattle`).
+
+> **The compiled Rattle / native binary (`cosmo_rattle_run` and the `cosmo_rattle` crate) is the main product** — running at **5–18 million steps/s** across parallel threads with zero inner-loop heap allocations. The `python_ref/` folder is strictly a **validation & Cobaya/GetDist cross-check harness** (not intended for production sampling).
 
 ## Features
 
@@ -22,12 +24,17 @@ CosmoRattle/
 ├── LICENSE                     # Apache-2.0
 ├── README.md
 ├── docs/
-│   ├── USAGE.md                # API reference, custom likelihoods, GetDist & testing
+│   ├── EXAMPLES.md             # Step-by-step pedagogical setup & cosmology walkthroughs
+│   ├── CONFIG.md               # Zero-Rust YAML configuration schema
+│   ├── USAGE.md                # Rust/Rattle API reference, custom likelihoods & testing
 │   └── VERIFICATION.md         # Hybrid proof architecture & Rattle bootstrap guide
+├── configs/                    # Editable YAML run templates (no Rust required)
+├── scripts/build_native_cli.sh # Builds ./build/cosmo_rattle_run via rustc
 ├── src/
 │   ├── lib.rt                  # Plain Rattle crate root (#![targets("x86_64-linux")])
 │   ├── prng.rt                 # Plain Rattle (#[total]) SplitMix64 + Xoshiro256**
 │   ├── accept.rt               # Plain Rattle (#[total]) schedule & indexing contracts
+│   ├── config.rs               # Rust dialect: zero-dependency YAML parser & runner
 │   ├── distributions.rs        # Rust dialect: exact-constant uniforms, cached Box–Muller, mh_accept
 │   ├── linalg.rs               # Rust dialect: zero-alloc Cholesky, triangular solves, OnlineCovariance
 │   ├── diagnostics.rs          # Rust dialect: split-R-hat, R-1, autocovariance, split-chain ESS
@@ -35,31 +42,32 @@ CosmoRattle/
 │   └── mcmc.rs                 # Rust dialect: Adaptive MH, parallel runner, GetDist export (+ test)
 ├── specs/Lib.antt              # AnTT specs for prng.rt & accept.rt
 ├── proofs/Lib.antt             # AnTT default tactic & proof workspace
-├── examples/lcdm_demo/         # Proved (`lcdm_demo`) & fast (`lcdm_demo_fast`) benchmark binaries
-└── python_ref/
-    ├── cosmo_rattle_ref.py     # Bit-exact Python/NumPy mirror
+├── examples/
+│   ├── cli/                    # Primary YAML CLI binary (`cosmo_rattle_run` & `_fast`)
+│   └── lcdm_demo/              # Proved (`lcdm_demo`) & fast (`lcdm_demo_fast`) benchmark binaries
+└── python_ref/                 # Validation & Cobaya/GetDist test harness ONLY
+    ├── cosmo_rattle_ref.py     # Bit-exact reference oracle for parity tests
     ├── test_validation.py      # Unit & statistical validation suite
-    └── test_cobaya_comparison.py # End-to-end Cobaya 3.5.5 + GetDist 1.7.0 cross-validation
+    ├── test_cobaya_comparison.py # End-to-end Cobaya 3.5.5 + GetDist 1.7.0 cross-validation
+    └── run_config.py           # Optional zero-compile sanity-check runner (slow; ~177x slower)
 ```
 
 ## Quick Start
 
-### 1. Run from a YAML config file (no Rust required!)
+### 1. Build & run the compiled binary from a YAML config (primary workflow)
 
-Edit any template in `configs/` (`gauss2d.yaml`, `cosmo4d.yaml`, `flat_lcdm.yaml`) and run either the compiled native CLI (millions of steps/sec) or the Python runner:
+Edit any template in `configs/` (`gauss2d.yaml`, `cosmo4d.yaml`, `flat_lcdm.yaml`) and run the compiled binary — no Rust knowledge required:
 
 ```bash
-# Native compiled CLI (build once, then run any YAML config)
 ./scripts/build_native_cli.sh
 ./build/cosmo_rattle_run configs/flat_lcdm.yaml
-
-# Or zero-compile Python runner (Linux or macOS)
-python3 python_ref/run_config.py configs/flat_lcdm.yaml
 ```
 
-See [docs/CONFIG.md](docs/CONFIG.md) for the full YAML schema (`prior`, `ref`, `gaussian_prior`, `std`+`corr`, `synthetic_truth`, GetDist output).
+For step-by-step setup walkthroughs (custom data, Gaussian priors, GetDist triangle plots), see [docs/EXAMPLES.md](docs/EXAMPLES.md). For the full YAML schema, see [docs/CONFIG.md](docs/CONFIG.md).
 
-### 2. Run the Python reference validation suite (Linux or macOS)
+### 2. Run the validation harness (Python — testing & Cobaya cross-checks only)
+
+`python_ref/` is **not** meant for production sampling (it is ~177× slower than `./build/cosmo_rattle_run`); it exists solely to verify bit-exact parity and cross-check against Cobaya, GetDist, and `scipy.integrate.quad`:
 
 ```bash
 cd python_ref
@@ -116,6 +124,7 @@ Additional checks:
 
 ## Documentation
 
+- [docs/EXAMPLES.md](docs/EXAMPLES.md) — **Pedagogical setup guide & step-by-step examples** (from fresh clone to GetDist plots)
 - [docs/CONFIG.md](docs/CONFIG.md) — **No-Rust YAML configuration guide** and schema reference
 - [AGENTS.md](AGENTS.md) & [skills/cosmo-rattle/SKILL.md](skills/cosmo-rattle/SKILL.md) — Agent entry points and operational playbook
 - [docs/USAGE.md](docs/USAGE.md) — Rust/Rattle API reference, custom likelihoods, GetDist export, and Cobaya/Rust test recipes

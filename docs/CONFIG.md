@@ -4,24 +4,26 @@ CosmoRattle includes a Cobaya-inspired YAML file interface so you can define, ed
 
 ## Running a Config File
 
-### Option A: Fast native CLI binary (recommended — millions of steps/sec)
+### Primary workflow: compiled binary (`cosmo_rattle_run`)
 
-Build once (works on Linux/macOS with `rustc`, or via Bazel once Rattle is bootstrapped):
+The compiled Rattle / native binary is the main way to run **CosmoRattle** (5–18 million steps/sec). Build it once, then edit `.yaml` files freely with no recompilation:
 
 ```bash
 ./scripts/build_native_cli.sh
 ./build/cosmo_rattle_run configs/flat_lcdm.yaml
 ```
 
-*(With Rattle/Bazel bootstrapped: `bazel run //examples/cli:cosmo_rattle_run -- configs/flat_lcdm.yaml`.)*
+*(With the Rattle/Bazel toolchain bootstrapped on x86-64 Linux: `bazel run //examples/cli:cosmo_rattle_run -- configs/flat_lcdm.yaml`.)*
 
-### Option B: Zero-compile Python runner (works anywhere with Python 3 + NumPy)
+### Optional sanity-check harness (Python — ~177× slower)
+
+`python_ref/run_config.py` is **only** provided for quick zero-compile parity checks or machines without `rustc` (e.g. a laptop sanity check); do not use it for production runs:
 
 ```bash
 python3 python_ref/run_config.py configs/flat_lcdm.yaml
 ```
 
-Both runners accept the **exact same `.yaml` file** and write identical GetDist/Cobaya-compatible output files (`<output_root>_1.txt`, ..., `<output_root>.paramnames`, and `<output_root>.summary.txt`).
+Both accept the exact same `.yaml` file and write identical GetDist/Cobaya-compatible output files (`<output_root>_1.txt`, …, `<output_root>.paramnames`, and `<output_root>.summary.txt`). For step-by-step setup examples, see [docs/EXAMPLES.md](EXAMPLES.md).
 
 ---
 
