@@ -1,4 +1,4 @@
-# `cosmo_mcmc` — Cosmology MCMC Library in Rattle
+# `CosmoRattle` — Cosmology MCMC Library in Rattle
 
 A hybrid-verified Markov Chain Monte Carlo (MCMC) library for cosmological parameter inference, written for Anthropic's **Rattle** language (`anthropics/rattle`) alongside a bit-exact **Python/NumPy** reference and validation suite.
 
@@ -14,7 +14,7 @@ A hybrid-verified Markov Chain Monte Carlo (MCMC) library for cosmological param
 ## Repository Layout
 
 ```text
-cosmo-mcmc/
+CosmoRattle/
 ├── .bazelrc / .bazelversion / MODULE.bazel / BUILD.bazel
 ├── LICENSE                     # Apache-2.0
 ├── README.md
@@ -33,7 +33,7 @@ cosmo-mcmc/
 ├── proofs/Lib.antt             # AnTT default tactic & proof workspace
 ├── examples/lcdm_demo/         # Optimised Rattle demo binary (2D Gaussian + flat LCDM)
 └── python_ref/
-    ├── cosmo_mcmc_ref.py       # Bit-exact Python/NumPy mirror
+    ├── cosmo_rattle_ref.py       # Bit-exact Python/NumPy mirror
     └── test_validation.py      # Statistical & numerical validation suite
 ```
 
@@ -51,8 +51,8 @@ python3 -m unittest test_validation.py
 ### 2. Minimal example (Rattle / Rust)
 
 ```rust
-use cosmo_mcmc::likelihood::{FlatPrior, MultivariateGaussian};
-use cosmo_mcmc::mcmc::{McmcConfig, run_multi_chain};
+use cosmo_rattle::likelihood::{FlatPrior, MultivariateGaussian};
+use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain};
 
 let prior = FlatPrior::new(vec![-10.0, -10.0], vec![10.0, 10.0]);
 let target = MultivariateGaussian::new(
@@ -73,9 +73,9 @@ See [docs/USAGE.md](docs/USAGE.md) for full API details and custom cosmology lik
 Ensure `anthropics/rattle` is cloned at `../rattle-repo` (or update `MODULE.bazel`) and bootstrapped to produce `../rattle-repo/rattle/build/rattle` (see [docs/VERIFICATION.md](docs/VERIFICATION.md)):
 
 ```bash
-bazel run //:cosmo_mcmc.dev      # Incremental AnTT proof check
-bazel build //:cosmo_mcmc        # Full verified library build
-bazel test //:cosmo_mcmc_test    # Run verified unit tests
+bazel run //:cosmo_rattle.dev      # Incremental AnTT proof check
+bazel build //:cosmo_rattle        # Full verified library build
+bazel test //:cosmo_rattle_test    # Run verified unit tests
 bazel run //examples/lcdm_demo   # Run optimised demo binary
 ```
 

@@ -1,7 +1,7 @@
 # Copyright 2026
 # SPDX-License-Identifier: Apache-2.0
 
-"""External Bazel module for the Rattle Cosmology MCMC library."""
+"""External Bazel module for the CosmoRattle — Cosmology MCMC library in Rattle."""
 
 bazel_dep(name = "rattle")
 local_path_override(

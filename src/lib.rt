@@ -1,4 +1,4 @@
-//! Cosmology MCMC library in Rattle.
+//! CosmoRattle — Cosmology MCMC library in Rattle.
 //!
 //! Architecture (hybrid verification tiers):
 //! - Plain Rattle (`.rt`) modules carry formal AnTT `requires`/`ensures` contracts:

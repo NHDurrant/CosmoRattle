@@ -7,7 +7,7 @@ rattle_binary(
     name = "lcdm_demo",
     o3 = True,
     deps = [
-        "//:cosmo_mcmc",
+        "//:cosmo_rattle",
         "@rattle//library/std",
     ],
 )

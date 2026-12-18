@@ -1,6 +1,6 @@
 # Usage Guide
 
-This guide explains how to use `cosmo_mcmc` for cosmological MCMC inference, implement custom likelihoods, tune `McmcConfig`, interpret convergence diagnostics, and run validation tests.
+This guide explains how to use `CosmoRattle` (crate `cosmo_rattle`) for cosmological MCMC inference, implement custom likelihoods, tune `McmcConfig`, interpret convergence diagnostics, and run validation tests.
 
 ---
 
@@ -78,8 +78,8 @@ Matrices use flat row-major `Vec<f64>` storage of length `d * d`:
 Implement `LogPosterior` and return `f64::NEG_INFINITY` whenever a point falls outside the prior or produces non-finite values:
 
 ```rust
-use cosmo_mcmc::likelihood::{FlatPrior, GaussianPrior, LogPosterior};
-use cosmo_mcmc::mcmc::{McmcConfig, run_multi_chain};
+use cosmo_rattle::likelihood::{FlatPrior, GaussianPrior, LogPosterior};
+use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain};
 
 /// Example: 2-parameter model [H0, Omega_m] with a Gaussian H0 prior and BAO constraint.
 pub struct CustomBaoLikelihood {
@@ -163,10 +163,10 @@ cd python_ref
 python3 -m unittest test_validation.py
 ```
 
-You can also import `cosmo_mcmc_ref` directly to prototype a new likelihood or inspect bit-exact PRNG outputs:
+You can also import `cosmo_rattle_ref` directly to prototype a new likelihood or inspect bit-exact PRNG outputs:
 
 ```python
-from cosmo_mcmc_ref import Rng, McmcConfig, MultivariateGaussian, run_multi_chain
+from cosmo_rattle_ref import Rng, McmcConfig, MultivariateGaussian, run_multi_chain
 
 r = Rng.for_chain(42, 0)
 print([r.next_u64() for _ in range(4)])
@@ -181,7 +181,7 @@ Because `prng.rt` and `accept.rt` only add Rattle-specific attributes (`#![targe
 python3 - <<'EOF'
 import pathlib, shutil
 src = pathlib.Path(".")
-dst = pathlib.Path("/tmp/cosmo_mcmc_rustc_check")
+dst = pathlib.Path("/tmp/cosmo_rattle_rustc_check")
 if dst.exists(): shutil.rmtree(dst)
 (dst / "src").mkdir(parents=True)
 def strip_rattle(text):
@@ -201,10 +201,10 @@ for name in ["linalg.rs", "diagnostics.rs", "likelihood.rs", "mcmc.rs"]:
 (dst / "main.rs").write_text(strip_rattle((src / "examples/lcdm_demo/src/main.rt").read_text()))
 EOF
 
-rustc --edition 2024 --crate-type lib --crate-name cosmo_mcmc -O /tmp/cosmo_mcmc_rustc_check/src/lib.rs -o /tmp/cosmo_mcmc_rustc_check/libcosmo_mcmc.rlib
-rustc --edition 2024 --test --crate-name cosmo_mcmc -O /tmp/cosmo_mcmc_rustc_check/src/lib.rs -o /tmp/cosmo_mcmc_rustc_check/test_bin
-/tmp/cosmo_mcmc_rustc_check/test_bin
-rustc --edition 2024 -O --extern cosmo_mcmc=/tmp/cosmo_mcmc_rustc_check/libcosmo_mcmc.rlib /tmp/cosmo_mcmc_rustc_check/main.rs -o /tmp/cosmo_mcmc_rustc_check/lcdm_demo
-/tmp/cosmo_mcmc_rustc_check/lcdm_demo
-rm -rf /tmp/cosmo_mcmc_rustc_check
+rustc --edition 2024 --crate-type lib --crate-name cosmo_rattle -O /tmp/cosmo_rattle_rustc_check/src/lib.rs -o /tmp/cosmo_rattle_rustc_check/libcosmo_rattle.rlib
+rustc --edition 2024 --test --crate-name cosmo_rattle -O /tmp/cosmo_rattle_rustc_check/src/lib.rs -o /tmp/cosmo_rattle_rustc_check/test_bin
+/tmp/cosmo_rattle_rustc_check/test_bin
+rustc --edition 2024 -O --extern cosmo_rattle=/tmp/cosmo_rattle_rustc_check/libcosmo_rattle.rlib /tmp/cosmo_rattle_rustc_check/main.rs -o /tmp/cosmo_rattle_rustc_check/lcdm_demo
+/tmp/cosmo_rattle_rustc_check/lcdm_demo
+rm -rf /tmp/cosmo_rattle_rustc_check
 ```

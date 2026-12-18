@@ -9,5 +9,5 @@ from Rattle.core.specs.Lemmas.Auto use with_powers
 
 -- Default tactic for discharging arithmetic, wrapping, and bounds obligations.
 -- Note: verify individual goals interactively once `build/rattle` is bootstrapped
--- via `bazel run //:cosmo_mcmc.dev`.
+-- via `bazel run //:cosmo_rattle.dev`.
 pub ruleset default_tactic = (auto, with_powers)

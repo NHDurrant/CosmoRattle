@@ -1,4 +1,4 @@
-"""Exact Python/NumPy reference mirror of the Rattle `cosmo_mcmc` library.
+"""Exact Python/NumPy reference mirror of the Rattle `cosmo_rattle` library.
 
 Every bit-level PRNG operation, Cholesky factorisation, adaptive covariance
 update, Metropolis-Hastings acceptance guard, split R-hat, and Geyer ESS

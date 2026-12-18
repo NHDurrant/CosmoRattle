@@ -1,6 +1,6 @@
 # Verification Architecture & Rattle Workflow
 
-`cosmo_mcmc` is structured around Rattle's hybrid verification model so that critical deterministic logic carries explicit AnTT contracts immediately while heavier numerical modules get automatic memory-safety proofs first and can be lifted incrementally.
+`CosmoRattle` is structured around Rattle's hybrid verification model so that critical deterministic logic carries explicit AnTT contracts immediately while heavier numerical modules get automatic memory-safety proofs first and can be lifted incrementally.
 
 ## Verification Tiers
 
@@ -37,27 +37,27 @@ The resulting compiler binary is written to `../rattle-repo/rattle/build/rattle`
 
 ## Checking & Closing Proof Goals
 
-From the root of `cosmo-mcmc/`:
+From the root of `CosmoRattle/`:
 
 ```bash
 # Fast incremental check during proof development
-bazel run //:cosmo_mcmc.dev
+bazel run //:cosmo_rattle.dev
 
 # Restrict to a single function prefix
-bazel run //:cosmo_mcmc.dev -- --only prng
+bazel run //:cosmo_rattle.dev -- --only prng
 
 # Full verified build (fails if any proof goal remains open)
-bazel build //:cosmo_mcmc
+bazel build //:cosmo_rattle
 
 # Verified unit tests and optimised demo binary
-bazel test //:cosmo_mcmc_test
+bazel test //:cosmo_rattle_test
 bazel run //examples/lcdm_demo
 ```
 
-When `bazel run //:cosmo_mcmc.dev` prints an open goal:
+When `bazel run //:cosmo_rattle.dev` prints an open goal:
 1. Check whether the goal is true from the printed facts; if not, strengthen a precondition, loop invariant, or callee `ensures` clause.
-2. Otherwise, add a lemma to `default_tactic` in `proofs/Lib.antt` or discharge that goal explicitly by referencing its generated name from `Rattle.cosmo_mcmc.crate.needs`.
-3. Confirm `bazel build //:cosmo_mcmc` exits with `0` (remember `.dev` does not produce a final verdict).
+2. Otherwise, add a lemma to `default_tactic` in `proofs/Lib.antt` or discharge that goal explicitly by referencing its generated name from `Rattle.cosmo_rattle.crate.needs`.
+3. Confirm `bazel build //:cosmo_rattle` exits with `0` (remember `.dev` does not produce a final verdict).
 
 ## Planned Proof-Lifting Roadmap
 

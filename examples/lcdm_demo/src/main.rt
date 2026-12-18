@@ -4,10 +4,10 @@
 
 #![dialect(Rust)]
 
-use cosmo_mcmc::likelihood::{
+use cosmo_rattle::likelihood::{
     FlatLcdmToy, FlatPrior, MultivariateGaussian, flat_lcdm_distance_modulus, flat_lcdm_ez,
 };
-use cosmo_mcmc::mcmc::{McmcConfig, run_multi_chain};
+use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain};
 
 fn main() {
     println!("=== 1. 2D Correlated Gaussian Posterior ===");

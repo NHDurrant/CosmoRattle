@@ -4,7 +4,7 @@
 load("@rattle//bazel:rules.bzl", "rattle_library")
 
 rattle_library(
-    name = "cosmo_mcmc",
+    name = "cosmo_rattle",
     deps = ["@rattle//library/std"],
     visibility = ["//visibility:public"],
 )

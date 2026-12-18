@@ -1,4 +1,4 @@
-"""Validation suite for `cosmo_mcmc_ref.py` (mirrors Rattle `cosmo_mcmc`)."""
+"""Validation suite for `cosmo_rattle_ref.py` (mirrors Rattle `cosmo_rattle`)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import unittest
 
 import numpy as np
 
-from cosmo_mcmc_ref import (
+from cosmo_rattle_ref import (
     FlatLcdmToy,
     McmcConfig,
     MultivariateGaussian,
@@ -27,7 +27,7 @@ from cosmo_mcmc_ref import (
 )
 
 
-class TestCosmoMcmcReference(unittest.TestCase):
+class TestCosmoRattleReference(unittest.TestCase):
     def test_prng_determinism_and_ranges(self) -> None:
         r1 = Rng.seed_from_u64(123456)
         r2 = Rng.seed_from_u64(123456)
