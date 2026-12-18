@@ -14,6 +14,7 @@ Before editing Rattle code, AnTT specs/proofs, or cosmological likelihoods, read
 
 ## Repository Map (Token-Efficient)
 
+- **Zero-Rust YAML CLI & configs:** `src/config.rs`, `examples/cli/`, `configs/{gauss2d,cosmo4d,flat_lcdm}.yaml`, `python_ref/run_config.py`, `scripts/build_native_cli.sh`, `docs/CONFIG.md`
 - **Plain Rattle (`.rt`, integer-verified `#[total]` contracts):** `src/lib.rt`, `src/prng.rt`, `src/accept.rt`, `specs/Lib.antt`, `proofs/Lib.antt`
 - **Rust-dialect numerical engine (`.rs`, zero-allocation hot loops):** `src/distributions.rs`, `src/linalg.rs`, `src/diagnostics.rs`, `src/likelihood.rs`, `src/mcmc.rs`
 - **Demo & benchmark binary:** `examples/lcdm_demo/` (`lcdm_demo` proved + `lcdm_demo_fast` unproved O3)

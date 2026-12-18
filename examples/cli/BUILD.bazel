@@ -1,0 +1,26 @@
+# Copyright 2026
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Proved O3 CLI binary: run any MCMC analysis directly from a YAML config file.
+rattle_binary(
+    name = "cosmo_rattle_run",
+    o3 = True,
+    deps = [
+        "//:cosmo_rattle",
+        "@rattle//library/std",
+    ],
+)
+
+# Fast unproved O3 CLI binary (per Rattle large.md workflow).
+rattle_binary(
+    name = "cosmo_rattle_run_fast",
+    o3 = True,
+    proved = False,
+    whole_program = True,
+    deps = [
+        "//:cosmo_rattle",
+        "@rattle//library/std",
+    ],
+)

@@ -19,12 +19,15 @@
 #![targets("x86_64-linux")]
 
 pub mod accept;
+pub mod config;
 pub mod diagnostics;
 pub mod distributions;
 pub mod likelihood;
 pub mod linalg;
 pub mod mcmc;
 pub mod prng;
+
+pub use config::{LikelihoodConfig, ParamConfig, RunConfig, execute_config, load_yaml_config, parse_yaml_config};
 
 pub use diagnostics::{
     ChainSummary, effective_sample_size, gelman_rubin_r_minus_1, gelman_rubin_rhat, split_rhat,

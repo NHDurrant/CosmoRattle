@@ -1,0 +1,70 @@
+//! Zero-Rust YAML CLI runner for CosmoRattle.
+//!
+//! Usage:
+//!   cosmo_rattle_run configs/flat_lcdm.yaml
+
+#![dialect(Rust)]
+
+use std::env;
+use std::process;
+
+use cosmo_rattle::config::{execute_config, load_yaml_config};
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    if args.len() != 2 || args[1] == "-h" || args[1] == "--help" {
+        eprintln!("CosmoRattle — Cosmology MCMC CLI");
+        eprintln!("Usage: {} <config.yaml>", args[0]);
+        eprintln!("\nExample configs:");
+        eprintln!("  configs/gauss2d.yaml");
+        eprintln!("  configs/cosmo4d.yaml");
+        eprintln!("  configs/flat_lcdm.yaml");
+        process::exit(if args.len() == 2 { 0 } else { 2 });
+    }
+
+    let path = &args[1];
+    let cfg = match load_yaml_config(path) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("Config error in '{}':\n  {}", path, err);
+            process::exit(1);
+        }
+    };
+
+    let (res, elapsed_ms) = match execute_config(&cfg) {
+        Ok(out) => out,
+        Err(err) => {
+            eprintln!("Execution error:\n  {}", err);
+            process::exit(1);
+        }
+    };
+
+    let total_steps = cfg.mcmc.n_steps * cfg.n_chains;
+    let rate = (total_steps as f64) / (elapsed_ms * 1e-3);
+    println!("=== CosmoRattle: {} ===", cfg.name);
+    println!(
+        "  {} chains x {} steps (burn_in={}, thin={}, parallel={}) in {:.2} ms ({:.0} steps/s)",
+        cfg.n_chains, cfg.mcmc.n_steps, cfg.mcmc.burn_in, cfg.mcmc.thin, cfg.parallel, elapsed_ms, rate
+    );
+    println!(
+        "  mean acceptance = {:.3} | max split R-hat = {:.4} | max R-1 = {:.5} | min ESS = {:.1}",
+        res.mean_acceptance_rate(),
+        res.max_rhat(),
+        res.max_r_minus_1(),
+        res.min_ess()
+    );
+    println!();
+    println!(
+        "  {:<14} {:>12} {:>12} {:>10} {:>10} {:>10}",
+        "Parameter", "Mean", "Std", "split_Rhat", "R-1", "ESS"
+    );
+    for (p, s) in cfg.params.iter().zip(res.summaries.iter()) {
+        println!(
+            "  {:<14} {:>12.5} {:>12.5} {:>10.4} {:>10.5} {:>10.1}",
+            p.name, s.mean, s.std, s.rhat, s.r_minus_1, s.ess
+        );
+    }
+    if let Some(ref root) = cfg.output_root {
+        println!("\n  Saved GetDist chains & summary to: {}_*.txt, {}.paramnames, {}.summary.txt", root, root, root);
+    }
+}

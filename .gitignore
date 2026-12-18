@@ -1,8 +1,9 @@
 # Bazel build outputs
 /bazel-*
 
-# Rattle / Rust build artefacts
+# Rattle / Rust build artefacts & default chain output dir
 /build/
+/out/
 /target/
 *.o
 *.rlib

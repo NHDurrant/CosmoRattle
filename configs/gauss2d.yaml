@@ -1,0 +1,38 @@
+# CosmoRattle example: 2D Correlated Gaussian posterior
+# Edit numbers directly — no Rust knowledge required.
+
+run:
+  name: gauss2d
+  output_root: out/gauss2d
+  parallel: true
+
+sampler:
+  n_chains: 4
+  n_steps: 40000
+  burn_in: 6000
+  thin: 2
+  adapt_start: 300
+  adapt_interval: 100
+  adapt_jitter: 1.0e-8
+  tune_scale: true
+  seed: 20261218
+
+params:
+  theta0:
+    latex: "\\theta_0"
+    prior: [-20.0, 20.0]
+    ref: [1.5, 2.0]         # [center, spread] for dispersed starting points
+    proposal: 0.5
+  theta1:
+    latex: "\\theta_1"
+    prior: [-20.0, 20.0]
+    ref: [-2.0, 2.0]
+    proposal: 0.5
+
+likelihood:
+  type: multivariate_gaussian
+  mean: [1.5, -2.0]
+  cov: [
+    [1.0, 0.8],
+    [0.8, 2.0]
+  ]

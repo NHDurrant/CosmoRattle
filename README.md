@@ -4,6 +4,7 @@ A high-performance, hybrid-verified Markov Chain Monte Carlo (MCMC) library for 
 
 ## Features
 
+- **No-Rust YAML run interface (`configs/*.yaml`, `cosmo_rattle_run`, `python_ref/run_config.py`):** Cobaya-inspired YAML files (`run:`, `sampler:`, `params:`, `likelihood:`) parsed with zero external dependencies — edit priors, data, or sampling settings in plain text and run directly.
 - **Decidable plain-Rattle integer core (`prng.rt`, `accept.rt`):** `#[total]` `SplitMix64` seeding + `Xoshiro256**` stream (`NonZeroState`, `< 2^53` contracts) and ergodicity-preserving chain schedule contracts (`should_record_step`, `should_adapt_step` guaranteed `false` post-burn-in).
 - **Zero-allocation numerical hot path (`distributions.rs`, `linalg.rs`, `mcmc.rs`):** Pre-allocated scratch buffers, fused `add_scaled_lower_mat_vec` proposals, cached `sin_cos()` Box–Muller pairs (`NormalSampler`), zero post-burn-in `OnlineCovariance` overhead, and stack fast-path Gaussian evaluations (`d <= 32`).
 - **Parallel deterministic multi-chain execution (`run_multi_chain_parallel`):** Spawns independent OS threads via `std::thread::spawn` + `Arc`, producing bit-for-bit identical chains to sequential `run_multi_chain`.
@@ -43,7 +44,22 @@ CosmoRattle/
 
 ## Quick Start
 
-### 1. Run the Python reference validation suite (Linux or macOS)
+### 1. Run from a YAML config file (no Rust required!)
+
+Edit any template in `configs/` (`gauss2d.yaml`, `cosmo4d.yaml`, `flat_lcdm.yaml`) and run either the compiled native CLI (millions of steps/sec) or the Python runner:
+
+```bash
+# Native compiled CLI (build once, then run any YAML config)
+./scripts/build_native_cli.sh
+./build/cosmo_rattle_run configs/flat_lcdm.yaml
+
+# Or zero-compile Python runner (Linux or macOS)
+python3 python_ref/run_config.py configs/flat_lcdm.yaml
+```
+
+See [docs/CONFIG.md](docs/CONFIG.md) for the full YAML schema (`prior`, `ref`, `gaussian_prior`, `std`+`corr`, `synthetic_truth`, GetDist output).
+
+### 2. Run the Python reference validation suite (Linux or macOS)
 
 ```bash
 cd python_ref
@@ -100,8 +116,9 @@ Additional checks:
 
 ## Documentation
 
+- [docs/CONFIG.md](docs/CONFIG.md) — **No-Rust YAML configuration guide** and schema reference
 - [AGENTS.md](AGENTS.md) & [skills/cosmo-rattle/SKILL.md](skills/cosmo-rattle/SKILL.md) — Agent entry points and operational playbook
-- [docs/USAGE.md](docs/USAGE.md) — API reference, custom likelihoods, GetDist export, and Cobaya/Rust test recipes
+- [docs/USAGE.md](docs/USAGE.md) — Rust/Rattle API reference, custom likelihoods, GetDist export, and Cobaya/Rust test recipes
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) — Hybrid proof architecture, Rattle bootstrap instructions, and proof-lifting roadmap
 
 ## Disclaimer & Licence
