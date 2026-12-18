@@ -1,0 +1,46 @@
+# CosmoRattle config driving real Cobaya likelihoods + CAMB theory in parallel!
+# Spawns 4 persistent binary-framed Python workers (1 per chain -> zero GIL contention),
+# sets OMP_NUM_THREADS=3 per worker (4 x 3 = 12 cores), and pre-filters box priors natively.
+
+run:
+  name: cobaya_camb_bao
+  output_root: out/cobaya_camb_bao
+  parallel: true
+
+sampler:
+  n_chains: 4
+  n_steps: 1000
+  burn_in: 250
+  thin: 1
+  adapt_start: 60
+  adapt_interval: 40
+  adapt_jitter: 1.0e-10
+  tune_scale: true
+  seed: 202612
+
+params:
+  H0:
+    latex: "H_0"
+    prior: [55.0, 85.0]
+    ref: [67.4, 1.5]
+    proposal: 0.8
+  ombh2:
+    latex: "\\Omega_b h^2"
+    prior: [0.018, 0.027]
+    ref: [0.02237, 0.0005]
+    proposal: 0.0003
+    # BBN-like Gaussian prior evaluated natively in CosmoRattle:
+    gaussian_prior: [0.02237, 0.0005]
+  omch2:
+    latex: "\\Omega_c h^2"
+    prior: [0.08, 0.16]
+    ref: [0.1200, 0.008]
+    proposal: 0.005
+
+likelihood:
+  type: cobaya_bridge
+  python_bin: "/home/nathand/miniconda3/envs/Cosmo1/bin/python"
+  worker_script: "python_ref/cobaya_worker.py"
+  cobaya_yaml: "configs/cobaya_models/camb_bao.yaml"
+  include_cobaya_prior: false     # CosmoRattle enforces flat + Gaussian priors natively (~1 ns)
+  omp_threads: 3                  # 4 chains x 3 OpenMP threads = 12 cores (no oversubscription!)

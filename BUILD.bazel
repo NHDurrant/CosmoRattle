@@ -1,8 +1,9 @@
-# Copyright 2026
+# Copyright 2026 CosmoRattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
+# Pure Rattle library (zero foreign code -> unconditional Rattle verdict).
 rattle_library(
     name = "cosmo_rattle",
     deps = ["@rattle//library/std"],
@@ -12,4 +13,15 @@ rattle_library(
 rattle_test(
     name = "cosmo_rattle_test",
     crate = ":cosmo_rattle",
+)
+
+# FFI-enabled library (links C/C++/Fortran dlopen & Cobaya/CAMB IPC bridge).
+# Binaries depending on this target list `axioms = ["cosmo_rattle_ext::ffi::*"]`
+# (or `proved = False`) per Rattle's foreign-code model.
+rattle_library(
+    name = "cosmo_rattle_ext",
+    cc_deps = ["//ffi:cosmorattle_bridge_c"],
+    crate_features = ["external_ffi"],
+    deps = ["@rattle//library/std"],
+    visibility = ["//visibility:public"],
 )

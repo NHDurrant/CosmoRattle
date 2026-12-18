@@ -6,7 +6,11 @@ A high-performance, hybrid-verified Markov Chain Monte Carlo (MCMC) library and 
 
 ## Features
 
-- **No-Rust YAML run interface (`configs/*.yaml`, `cosmo_rattle_run`, `python_ref/run_config.py`):** Cobaya-inspired YAML files (`run:`, `sampler:`, `params:`, `likelihood:`) parsed with zero external dependencies — edit priors, data, or sampling settings in plain text and run directly.
+- **No-Rust YAML run interface (`configs/*.yaml`, `cosmo_rattle_run`):** Cobaya-inspired YAML files (`run:`, `sampler:`, `params:`, `likelihood:`) parsed with zero external dependencies — edit priors, data, or sampling settings in plain text and run directly.
+- **Cobaya likelihoods + CAMB theory & C/C++/Fortran FFI (`ffi/`, `src/ffi.rs`, `python_ref/cobaya_worker.py`):**
+  - `type: shared_library` loads compiled C, C++, or Fortran `.so` libraries via POSIX `dlopen` (~3 ns call overhead, **~10M steps/s**).
+  - `type: cobaya_bridge` drives any standard Cobaya YAML (including real **CAMB** theory) via 1 persistent binary-framed worker per chain (bypasses the Python GIL, OpenMP thread budgeting, native ~1 ns prior pre-filtering).
+  - Core `//:cosmo_rattle` Rattle library remains 100% foreign-code-free; FFI is cleanly gated behind `feature = "external_ffi"` / `//:cosmo_rattle_ext` + `cc_deps`.
 - **Decidable plain-Rattle integer core (`prng.rt`, `accept.rt`):** `#[total]` `SplitMix64` seeding + `Xoshiro256**` stream (`NonZeroState`, `< 2^53` contracts) and ergodicity-preserving chain schedule contracts (`should_record_step`, `should_adapt_step` guaranteed `false` post-burn-in).
 - **Zero-allocation numerical hot path (`distributions.rs`, `linalg.rs`, `mcmc.rs`):** Pre-allocated scratch buffers, fused `add_scaled_lower_mat_vec` proposals, cached `sin_cos()` Box–Muller pairs (`NormalSampler`), zero post-burn-in `OnlineCovariance` overhead, and stack fast-path Gaussian evaluations (`d <= 32`).
 - **Parallel deterministic multi-chain execution (`run_multi_chain_parallel`):** Spawns independent OS threads via `std::thread::spawn` + `Arc`, producing bit-for-bit identical chains to sequential `run_multi_chain`.
@@ -126,6 +130,7 @@ Additional checks:
 
 - [docs/EXAMPLES.md](docs/EXAMPLES.md) — **Pedagogical setup guide & step-by-step examples** (from fresh clone to GetDist plots)
 - [docs/CONFIG.md](docs/CONFIG.md) — **No-Rust YAML configuration guide** and schema reference
+- [docs/INTEROP.md](docs/INTEROP.md) — **Cobaya, CAMB, C, C++ & Fortran zero-overhead interop guide** (with AI-agent anti-patterns checklist)
 - [AGENTS.md](AGENTS.md) & [skills/cosmo-rattle/SKILL.md](skills/cosmo-rattle/SKILL.md) — Agent entry points and operational playbook
 - [docs/USAGE.md](docs/USAGE.md) — Rust/Rattle API reference, custom likelihoods, GetDist export, and Cobaya/Rust test recipes
 - [docs/VERIFICATION.md](docs/VERIFICATION.md) — Hybrid proof architecture, Rattle bootstrap instructions, and proof-lifting roadmap

@@ -22,12 +22,14 @@ pub mod accept;
 pub mod config;
 pub mod diagnostics;
 pub mod distributions;
+pub mod ffi;
 pub mod likelihood;
 pub mod linalg;
 pub mod mcmc;
 pub mod prng;
 
 pub use config::{LikelihoodConfig, ParamConfig, RunConfig, execute_config, load_yaml_config, parse_yaml_config};
+pub use ffi::{CobayaWorkerLikelihood, SharedLibLikelihood};
 
 pub use diagnostics::{
     ChainSummary, effective_sample_size, gelman_rubin_r_minus_1, gelman_rubin_rhat, split_rhat,
@@ -38,6 +40,6 @@ pub use likelihood::{
 };
 pub use mcmc::{
     Chain, McmcConfig, SamplerResult, export_getdist_chains, run_adaptive_mh, run_multi_chain,
-    run_multi_chain_parallel,
+    run_multi_chain_parallel, run_multi_chain_with_factory,
 };
 pub use prng::{Rng, SplitMix64};

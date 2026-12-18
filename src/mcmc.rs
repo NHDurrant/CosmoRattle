@@ -347,6 +347,69 @@ pub fn run_multi_chain_parallel<P: LogPosterior + Send + Sync + 'static>(
     summarise_chains(chains, d)
 }
 
+/// Runs multiple independent chains where each chain constructs its own target instance.
+///
+/// Ideal for persistent per-chain external workers (such as `CobayaWorkerLikelihood`
+/// wrapping Cobaya + CAMB): each OS thread owns a dedicated worker process with zero
+/// mutex contention and zero Python GIL contention.
+pub fn run_multi_chain_with_factory<P, F>(
+    dim: usize,
+    make_target: F,
+    initials: &[Vec<f64>],
+    initial_stds: &[f64],
+    config: &McmcConfig,
+    parallel: bool,
+) -> Result<SamplerResult, String>
+where
+    P: LogPosterior,
+    F: Fn(usize) -> Result<P, String> + Send + Sync + 'static,
+{
+    assert!(
+        !initials.is_empty(),
+        "run_multi_chain_with_factory: need at least 1 chain"
+    );
+    assert_eq!(
+        initial_stds.len(),
+        dim,
+        "run_multi_chain_with_factory: std length mismatch"
+    );
+
+    let mut var_diag = vec![0.0; dim];
+    for i in 0..dim {
+        var_diag[i] = initial_stds[i] * initial_stds[i];
+    }
+    let init_cov = Arc::new(diag_matrix(&var_diag));
+
+    if !parallel || initials.len() == 1 {
+        let mut chains = Vec::with_capacity(initials.len());
+        for (idx, init) in initials.iter().enumerate() {
+            let target = make_target(idx)?;
+            chains.push(run_adaptive_mh(&target, init, init_cov.as_slice(), config, idx as u64));
+        }
+        return Ok(summarise_chains(chains, dim));
+    }
+
+    let factory = Arc::new(make_target);
+    let mut handles = Vec::with_capacity(initials.len());
+    for (idx, init) in initials.iter().enumerate() {
+        let f = Arc::clone(&factory);
+        let cov = Arc::clone(&init_cov);
+        let init_owned = init.clone();
+        let cfg = config.clone();
+        handles.push(thread::spawn(move || -> Result<Chain, String> {
+            let target = f(idx)?;
+            Ok(run_adaptive_mh(&target, &init_owned, cov.as_slice(), &cfg, idx as u64))
+        }));
+    }
+
+    let mut chains = Vec::with_capacity(handles.len());
+    for h in handles {
+        let chain = h.join().map_err(|_| "chain worker thread panicked".to_string())??;
+        chains.push(chain);
+    }
+    Ok(summarise_chains(chains, dim))
+}
+
 /// Exports chains in GetDist / Cobaya text format:
 /// - `<root>_1.txt`, `<root>_2.txt`, ... with columns: `weight  minuslogpost  p_0  p_1 ...`
 /// - `<root>.paramnames` listing parameter names and LaTeX labels

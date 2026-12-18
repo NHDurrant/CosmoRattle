@@ -1,9 +1,9 @@
-# Copyright 2026
+# Copyright 2026 CosmoRattle contributors
 # SPDX-License-Identifier: Apache-2.0
 
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
-# Proved O3 CLI binary: run any MCMC analysis directly from a YAML config file.
+# Pure proved O3 CLI binary (built-in multivariate_gaussian & flat_lcdm likelihoods).
 rattle_binary(
     name = "cosmo_rattle_run",
     o3 = True,
@@ -21,6 +21,19 @@ rattle_binary(
     whole_program = True,
     deps = [
         "//:cosmo_rattle",
+        "@rattle//library/std",
+    ],
+)
+
+# FFI-enabled O3 CLI binary (adds C/C++/Fortran shared_library & Cobaya+CAMB bridge).
+rattle_binary(
+    name = "cosmo_rattle_run_ffi",
+    axioms = ["cosmo_rattle_ext::ffi::*"],
+    cc_deps = ["//ffi:cosmorattle_bridge_c"],
+    crate_features = ["external_ffi"],
+    o3 = True,
+    deps = [
+        "//:cosmo_rattle_ext",
         "@rattle//library/std",
     ],
 )

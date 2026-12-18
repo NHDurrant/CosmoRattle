@@ -100,6 +100,33 @@ likelihood:
   hz_err: [2.5, 2.0, 2.2, 2.5, 4.5, 7.0]
 ```
 
+#### `type: shared_library`
+Calls a compiled C, C++, or Fortran `.so` directly via POSIX `dlopen` (~3 ns FFI call overhead; see [docs/INTEROP.md](INTEROP.md) for C/C++/Fortran templates):
+
+```yaml
+likelihood:
+  type: shared_library
+  path: "build/libbao_like.so"
+  eval_symbol: "cosmorattle_logpost"   # default
+  # init_symbol: "cosmorattle_init"    # optional
+  # free_symbol: "cosmorattle_free"    # optional
+  # config_str: ""                     # optional string passed to init_symbol
+  thread_safe: true                    # set false for legacy non-re-entrant Fortran/C
+```
+
+#### `type: cobaya_bridge`
+Drives any standard Cobaya YAML (including **CAMB** / CLASS theory and Planck/BAO/SNe likelihoods) via 1 persistent binary-framed Python worker per chain (bypasses the Python GIL; see [docs/INTEROP.md](INTEROP.md)):
+
+```yaml
+likelihood:
+  type: cobaya_bridge
+  python_bin: "/path/to/conda/envs/Cosmo1/bin/python"
+  worker_script: "python_ref/cobaya_worker.py"
+  cobaya_yaml: "configs/cobaya_models/camb_bao.yaml"
+  include_cobaya_prior: false          # let CosmoRattle pre-filter priors natively (~1 ns)
+  omp_threads: 3                       # set to floor(cores / n_chains) for CAMB OpenMP
+```
+
 ---
 
 ## Ready-to-Edit Templates
@@ -107,6 +134,8 @@ likelihood:
 - [configs/gauss2d.yaml](../configs/gauss2d.yaml) — 2D correlated Gaussian (`mean` + `cov`)
 - [configs/cosmo4d.yaml](../configs/cosmo4d.yaml) — 4D Planck-like CMB/BAO Gaussian (`std` + `corr`)
 - [configs/flat_lcdm.yaml](../configs/flat_lcdm.yaml) — Flat $\Lambda$CDM $(H_0, \Omega_m)$ from $\mu(z)$ + $H(z)$
+- [configs/c_shared_lib.yaml](../configs/c_shared_lib.yaml) — Compiled C99 shared-library likelihood (`build/libbao_like.so`)
+- [configs/cobaya_camb_bao.yaml](../configs/cobaya_camb_bao.yaml) — Real Cobaya `3.5.5` + CAMB `1.6.2` parallel bridge (`configs/cobaya_models/camb_bao.yaml`)
 
 ## Loading Output Chains in GetDist
 

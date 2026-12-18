@@ -14,14 +14,19 @@ license: Apache-2.0
 2. **Rust dialect (`.rs`):** `src/distributions.rs`, `src/linalg.rs`, `src/diagnostics.rs`, `src/likelihood.rs`, `src/mcmc.rs`. Rattle proves memory safety automatically while the inner MH loop runs with zero heap allocations, cached `sin_cos` Box–Muller pairs, 16-point Gauss–Legendre quadrature, and parallel OS threads (`run_multi_chain_parallel`).
 3. **Ergodicity invariant:** Covariance adaptation and Robbins–Monro scale tuning are strictly disabled for `step >= burn_in` (`should_adapt_step` contract in `src/accept.rt`). Never modify `prop_chol` or `scale_sq` after `burn_in`.
 
-## 2. Adding a New Cosmological Likelihood
+## 2. Adding or Linking a Cosmological Likelihood
 
-1. Implement `LogPosterior` in `src/likelihood.rs` (or a new `.rs` module registered in `src/lib.rt`):
-   - Precompute Cholesky factors and `1.0 / sigma` inverse uncertainties in `new(...)`.
-   - Use stack buffers (`[f64; 32]` fast path) instead of heap `Vec`s inside `log_posterior`.
-   - Return `f64::NEG_INFINITY` for out-of-prior points or non-finite physics outputs.
-2. Mirror the likelihood in `python_ref/cosmo_rattle_ref.py` so numerical parity and Cobaya cross-checks remain reproducible.
-3. Export chains with `export_getdist_chains(root, names, labels, &res.chains)` and validate against `cobaya` + `getdist.loadMCSamples`.
+Choose the lowest-overhead tier first (see `docs/INTEROP.md` for full C/C++/Fortran/Cobaya templates):
+
+1. **Native Rust/Rattle (`t_eval < 50 µs`, analytic or emulator MLP):**
+   - Implement `LogPosterior` in `src/likelihood.rs` (precompute Cholesky / `1 / sigma`, stack `[f64; 32]` fast path, return `f64::NEG_INFINITY` outside prior).
+2. **Compiled C / C++ / Fortran library (`~3 ns` FFI overhead):**
+   - Export `double cosmorattle_logpost(const double* theta, size_t dim, void* ctx)` (`extern "C"` in C++, `bind(C)` + `iso_c_binding` in Fortran), compile with `-O3 -shared -fPIC`, and reference via `likelihood: { type: shared_library, path: ..., thread_safe: true|false }`.
+   - For static Rattle/Bazel linking, add `cc_library` to `cc_deps` on `//:cosmo_rattle_ext` and list `axioms = ["cosmo_rattle_ext::ffi::*"]` on the binary (keep core `//:cosmo_rattle` pure).
+3. **Existing Cobaya likelihood + CAMB / CLASS theory (`t_eval >= 0.5 ms`):**
+   - Point `likelihood: { type: cobaya_bridge, python_bin: ..., cobaya_yaml: ..., include_cobaya_prior: false, omp_threads: <cores / n_chains> }` at any standard Cobaya YAML.
+   - One persistent binary-framed worker (`python_ref/cobaya_worker.py`) spawns per chain thread, bypassing the Python GIL while keeping native ~1 ns box-prior rejection.
+   - **Never** spawn Python per step, **never** send JSON/ASCII floats over pipes, and **never** leave `omp_threads` unset with multiple parallel CAMB chains.
 
 ## 3. Verification & Benchmark Loop
 

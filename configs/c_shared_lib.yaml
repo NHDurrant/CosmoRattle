@@ -1,0 +1,36 @@
+# CosmoRattle example: Compiled C99 shared-library likelihood (`type: shared_library`)
+# Runs `build/libbao_like.so` directly via POSIX dlopen (~3 ns FFI call overhead).
+
+run:
+  name: c_bao_shared_lib
+  output_root: out/c_bao_shared_lib
+  parallel: true
+
+sampler:
+  n_chains: 4
+  n_steps: 40000
+  burn_in: 6000
+  thin: 2
+  adapt_start: 300
+  adapt_interval: 100
+  adapt_jitter: 1.0e-8
+  tune_scale: true
+  seed: 202607
+
+params:
+  H0:
+    latex: "H_0"
+    prior: [50.0, 90.0]
+    ref: [67.4, 3.0]
+    proposal: 1.0
+  omegam:
+    latex: "\\Omega_m"
+    prior: [0.10, 0.60]
+    ref: [0.315, 0.05]
+    proposal: 0.02
+
+likelihood:
+  type: shared_library
+  path: "build/libbao_like.so"
+  eval_symbol: "cosmorattle_logpost"
+  thread_safe: true

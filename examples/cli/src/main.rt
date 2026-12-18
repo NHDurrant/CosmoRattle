@@ -8,7 +8,10 @@
 use std::env;
 use std::process;
 
+#[cfg(not(feature = "external_ffi"))]
 use cosmo_rattle::config::{execute_config, load_yaml_config};
+#[cfg(feature = "external_ffi")]
+use cosmo_rattle_ext::config::{execute_config, load_yaml_config};
 
 fn main() {
     let args: Vec<String> = env::args().collect();

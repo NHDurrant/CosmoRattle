@@ -1,0 +1,20 @@
+# Standard Cobaya model YAML using real CAMB theory + CambBaoBackground likelihood.
+# You can substitute ANY standard Cobaya likelihood (Planck, BAO, Pantheon+, etc.)
+# and point `configs/cobaya_camb_bao.yaml` at it without changing any Rust code.
+
+theory:
+  camb:
+    extra_args:
+      NonLinear: NonLinear_none
+      lens_potential_accuracy: 0
+
+likelihood:
+  camb_bao_like.CambBaoBackground: {}
+
+params:
+  H0:
+    prior: {min: 55.0, max: 85.0}
+  ombh2:
+    prior: {min: 0.018, max: 0.027}
+  omch2:
+    prior: {min: 0.08, max: 0.16}

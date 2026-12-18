@@ -12,12 +12,14 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::distributions::NormalSampler;
+use crate::ffi::{CobayaWorkerLikelihood, SharedLibLikelihood};
 use crate::likelihood::{
     FlatLcdmToy, FlatPrior, LogPosterior, MultivariateGaussian, flat_lcdm_distance_modulus,
     flat_lcdm_ez,
 };
 use crate::mcmc::{
     McmcConfig, SamplerResult, export_getdist_chains, run_multi_chain, run_multi_chain_parallel,
+    run_multi_chain_with_factory,
 };
 
 /// Top-level parsed configuration for a CosmoRattle MCMC run.
@@ -60,6 +62,23 @@ pub enum LikelihoodConfig {
         z_hz: Vec<f64>,
         hz_obs: Vec<f64>,
         hz_err: Vec<f64>,
+    },
+    /// Compiled C / C++ / Fortran shared library loaded via POSIX `dlopen` (~3 ns call overhead).
+    SharedLibrary {
+        path: String,
+        eval_symbol: String,
+        init_symbol: Option<String>,
+        free_symbol: Option<String>,
+        config_str: String,
+        thread_safe: bool,
+    },
+    /// Real Python Cobaya likelihood + CAMB (or CLASS) theory via persistent per-chain binary workers.
+    CobayaBridge {
+        python_bin: String,
+        worker_script: String,
+        cobaya_yaml: String,
+        use_logpost: bool,
+        omp_threads: usize,
     },
 }
 
@@ -345,6 +364,19 @@ pub fn parse_yaml_config(text: &str) -> Result<RunConfig, String> {
     let mut hz_err: Vec<f64> = Vec::new();
     let mut synthetic_truth: Option<(f64, f64)> = None;
 
+    let mut so_path: Option<String> = None;
+    let mut eval_symbol = String::from("cosmorattle_logpost");
+    let mut init_symbol: Option<String> = None;
+    let mut free_symbol: Option<String> = None;
+    let mut so_config_str = String::new();
+    let mut thread_safe = true;
+
+    let mut python_bin = String::from("python3");
+    let mut worker_script = String::from("python_ref/cobaya_worker.py");
+    let mut cobaya_yaml: Option<String> = None;
+    let mut use_logpost = false;
+    let mut omp_threads: usize = 1;
+
     let mut section = String::new();
     let mut current_param_idx: Option<usize> = None;
     let mut param_header_indent: Option<usize> = None;
@@ -526,6 +558,19 @@ pub fn parse_yaml_config(text: &str) -> Result<RunConfig, String> {
                     }
                     synthetic_truth = Some((pair[0], pair[1]));
                 }
+                "path" | "library" => so_path = Some(unquote(val)),
+                "eval_symbol" => eval_symbol = unquote(val),
+                "init_symbol" => init_symbol = Some(unquote(val)),
+                "free_symbol" => free_symbol = Some(unquote(val)),
+                "config_str" => so_config_str = unquote(val),
+                "thread_safe" => thread_safe = parse_bool(val, line_no, key)?,
+                "python_bin" => python_bin = unquote(val),
+                "worker_script" => worker_script = unquote(val),
+                "cobaya_yaml" => cobaya_yaml = Some(unquote(val)),
+                "include_cobaya_prior" | "use_logpost" => {
+                    use_logpost = parse_bool(val, line_no, key)?;
+                }
+                "omp_threads" => omp_threads = parse_usize(val, line_no, key)?,
                 other => {
                     return Err(format!(
                         "Line {}: unknown key '{}' in [likelihood]",
@@ -689,9 +734,34 @@ pub fn parse_yaml_config(text: &str) -> Result<RunConfig, String> {
                 hz_err,
             }
         }
+        "shared_library" => {
+            let path = so_path.ok_or_else(|| {
+                "likelihood.path is required for type: shared_library".to_string()
+            })?;
+            LikelihoodConfig::SharedLibrary {
+                path,
+                eval_symbol,
+                init_symbol,
+                free_symbol,
+                config_str: so_config_str,
+                thread_safe,
+            }
+        }
+        "cobaya_bridge" => {
+            let yaml = cobaya_yaml.ok_or_else(|| {
+                "likelihood.cobaya_yaml is required for type: cobaya_bridge".to_string()
+            })?;
+            LikelihoodConfig::CobayaBridge {
+                python_bin,
+                worker_script,
+                cobaya_yaml: yaml,
+                use_logpost,
+                omp_threads,
+            }
+        }
         other => {
             return Err(format!(
-                "Unknown likelihood.type '{}' (supported: multivariate_gaussian, flat_lcdm)",
+                "Unknown likelihood.type '{}' (supported: multivariate_gaussian, flat_lcdm, shared_library, cobaya_bridge)",
                 other
             ));
         }
@@ -790,6 +860,70 @@ pub fn execute_config(cfg: &RunConfig) -> Result<(SamplerResult, f64), String> {
             } else {
                 run_multi_chain(&target, &initials, &proposals, &cfg.mcmc)
             }
+        }
+        LikelihoodConfig::SharedLibrary {
+            path,
+            eval_symbol,
+            init_symbol,
+            free_symbol,
+            config_str,
+            thread_safe,
+        } => {
+            let inner = SharedLibLikelihood::open(
+                path,
+                init_symbol.as_deref(),
+                eval_symbol,
+                free_symbol.as_deref(),
+                config_str,
+                box_prior,
+                *thread_safe,
+            )?;
+            let target = PosteriorWithGaussianPriors {
+                inner,
+                priors: g_priors,
+            };
+            if cfg.parallel && cfg.n_chains > 1 {
+                run_multi_chain_parallel(Arc::new(target), &initials, &proposals, &cfg.mcmc)
+            } else {
+                run_multi_chain(&target, &initials, &proposals, &cfg.mcmc)
+            }
+        }
+        LikelihoodConfig::CobayaBridge {
+            python_bin,
+            worker_script,
+            cobaya_yaml,
+            use_logpost,
+            omp_threads,
+        } => {
+            let py = python_bin.clone();
+            let script = worker_script.clone();
+            let yaml = cobaya_yaml.clone();
+            let pnames: Vec<String> = cfg.params.iter().map(|p| p.name.clone()).collect();
+            let lp_mode = *use_logpost;
+            let omp = *omp_threads;
+            let d = cfg.params.len();
+            run_multi_chain_with_factory(
+                d,
+                move |_chain_idx| {
+                    let inner = CobayaWorkerLikelihood::spawn(
+                        &py,
+                        &script,
+                        &yaml,
+                        &pnames,
+                        lp_mode,
+                        omp,
+                        box_prior.clone(),
+                    )?;
+                    Ok(PosteriorWithGaussianPriors {
+                        inner,
+                        priors: g_priors.clone(),
+                    })
+                },
+                &initials,
+                &proposals,
+                &cfg.mcmc,
+                cfg.parallel,
+            )?
         }
     };
     let elapsed_ms = t0.elapsed().as_secs_f64() * 1e3;

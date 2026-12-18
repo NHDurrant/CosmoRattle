@@ -1,0 +1,12 @@
+# Copyright 2026 CosmoRattle contributors
+# SPDX-License-Identifier: Apache-2.0
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+cc_library(
+    name = "cosmorattle_bridge_c",
+    srcs = ["cosmorattle_bridge.c"],
+    hdrs = ["cosmorattle_bridge.h"],
+    linkopts = ["-ldl", "-lm"],
+    visibility = ["//visibility:public"],
+)
