@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cosmorattle"
+version = "0.1.0"
+description = "Zero-overhead Python wrapper for the compiled CosmoRattle cosmology MCMC engine"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.22"]
+
+[project.optional-dependencies]
+cosmo = ["cobaya>=3.5", "camb>=1.5", "getdist>=1.4", "pyyaml>=6.0"]
+
+[tool.setuptools.packages.find]
+include = ["cosmorattle*"]

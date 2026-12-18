@@ -6,6 +6,7 @@ A high-performance, hybrid-verified Markov Chain Monte Carlo (MCMC) library and 
 
 ## Features
 
+- **Zero-overhead Python wrapper (`cosmorattle/`):** `pip install -e .` lets you configure, compile C/C++/Fortran plugins, launch `./build/cosmo_rattle_run` (`cr.run`, `cr.run_yaml`, `cr.run_cobaya`), and load GetDist/NumPy results from Python scripts or notebooks with **0% MCMC slowdown** (all sampling runs in the compiled binary).
 - **No-Rust YAML run interface (`configs/*.yaml`, `cosmo_rattle_run`):** Cobaya-inspired YAML files (`run:`, `sampler:`, `params:`, `likelihood:`) parsed with zero external dependencies — edit priors, data, or sampling settings in plain text and run directly.
 - **Cobaya likelihoods + CAMB theory & C/C++/Fortran FFI (`ffi/`, `src/ffi.rs`, `python_ref/cobaya_worker.py`):**
   - `type: shared_library` loads compiled C, C++, or Fortran `.so` libraries via POSIX `dlopen` (~3 ns call overhead, **~10M steps/s**).
@@ -58,16 +59,27 @@ CosmoRattle/
 
 ## Quick Start
 
-### 1. Build & run the compiled binary from a YAML config (primary workflow)
+### 1. Build & run the compiled binary from a YAML config or Python wrapper (primary workflow)
 
-Edit any template in `configs/` (`gauss2d.yaml`, `cosmo4d.yaml`, `flat_lcdm.yaml`) and run the compiled binary — no Rust knowledge required:
-
+**From the terminal (YAML):**
 ```bash
 ./scripts/build_native_cli.sh
 ./build/cosmo_rattle_run configs/flat_lcdm.yaml
 ```
 
-For step-by-step setup walkthroughs (custom data, Gaussian priors, GetDist triangle plots), see [docs/EXAMPLES.md](docs/EXAMPLES.md). For the full YAML schema, see [docs/CONFIG.md](docs/CONFIG.md).
+**From Python / Jupyter (zero performance loss — runs the compiled binary underneath):**
+```python
+import cosmorattle as cr  # `pip install -e .` (auto-builds binary if missing)
+
+res = cr.run_yaml("configs/flat_lcdm.yaml")
+print(res.summary_table())          # 5.5M+ steps/s in compiled binary
+samples = res.to_getdist()          # GetDist MCSamples ready for triangle plots
+
+# Or drive any Cobaya + CAMB YAML with 4 parallel GIL-free workers:
+res_camb = cr.run_cobaya(cobaya_yaml="configs/cobaya_models/camb_bao.yaml")
+```
+
+For step-by-step setup walkthroughs (custom data, Gaussian priors, GetDist triangle plots, Python wrapper), see [docs/EXAMPLES.md](docs/EXAMPLES.md). For the full YAML schema, see [docs/CONFIG.md](docs/CONFIG.md).
 
 ### 2. Run the validation harness (Python — testing & Cobaya cross-checks only)
 

@@ -15,6 +15,7 @@ Before editing Rattle code, AnTT specs/proofs, or cosmological likelihoods, read
 
 ## Repository Map (Token-Efficient)
 
+- **Zero-overhead Python wrapper (`pip install -e .`):** `pyproject.toml`, `cosmorattle/{__init__,wrapper}.py` (`cr.run`, `cr.run_yaml`, `cr.run_cobaya`, `cr.compile_shared_likelihood`) — calls compiled `build/cosmo_rattle_run` with 0% MCMC overhead
 - **Zero-Rust YAML CLI & configs:** `src/config.rs`, `examples/cli/`, `configs/{gauss2d,cosmo4d,flat_lcdm,c_shared_lib,cobaya_camb_bao}.yaml`, `scripts/build_native_cli.sh`, `docs/CONFIG.md`
 - **External FFI & Cobaya/CAMB bridge:** `ffi/cosmorattle_bridge.{h,c}`, `ffi/BUILD.bazel`, `ffi/c_example/bao_like.c`, `src/ffi.rs`, `python_ref/cobaya_worker.py`, `docs/INTEROP.md`
 - **Plain Rattle (`.rt`, integer-verified `#[total]` contracts):** `src/lib.rt`, `src/prng.rt`, `src/accept.rt`, `specs/Lib.antt`, `proofs/Lib.antt`

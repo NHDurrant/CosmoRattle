@@ -157,17 +157,39 @@ Run it with:
 
 ---
 
-## Example 3: Plotting CosmoRattle Chains with GetDist
+## Example 3: Calling CosmoRattle from Python & Plotting with GetDist (Zero Overhead)
 
-Once CosmoRattle finishes sampling, load its chains in Python with `getdist` to inspect 1D/2D marginalised contours:
+Install the lightweight `cosmorattle` Python wrapper once (`pip install -e .` — no sampling happens in Python; it launches `./build/cosmo_rattle_run` directly and loads results back into NumPy / GetDist):
 
 ```python
-from getdist import loadMCSamples, plots
+import cosmorattle as cr
+from getdist import plots
 import matplotlib.pyplot as plt
 
-# Burn-in was already discarded by CosmoRattle, so ignore_rows=0.0.
-samples = loadMCSamples("out/flat_lcdm", settings={"ignore_rows": 0.0})
+# 1. Run an existing YAML config at full native speed (~5.5M steps/s):
+res = cr.run_yaml("configs/flat_lcdm.yaml")
+print(res.summary_table())
 
+# 2. Or configure entirely in Python dicts (still runs compiled binary!):
+res2 = cr.run(
+    name="py_lcdm",
+    params={
+        "H0": {"prior": [50.0, 90.0], "ref": [67.4, 3.0], "proposal": 1.0, "latex": "H_0"},
+        "omegam": {"prior": [0.10, 0.60], "ref": [0.315, 0.05], "proposal": 0.02, "latex": r"\Omega_m"},
+    },
+    likelihood={
+        "type": "flat_lcdm",
+        "synthetic_truth": [67.4, 0.315],
+        "z_mu": [0.05, 0.15, 0.30, 0.50, 0.70, 1.00, 1.30, 1.60],
+        "mu_err": [0.08] * 8,
+        "z_hz": [0.10, 0.38, 0.51, 0.61, 1.48, 2.33],
+        "hz_err": [2.5, 2.0, 2.2, 2.5, 4.5, 7.0],
+    },
+    sampler={"n_chains": 4, "n_steps": 40_000, "burn_in": 6_000, "thin": 2, "seed": 99001},
+)
+
+# 3. Load directly into GetDist and plot:
+samples = res2.to_getdist()
 print(samples.getTable(limit=1).tableTex())
 
 g = plots.get_subplot_plotter()
@@ -175,7 +197,9 @@ g.triangle_plot([samples], ["H0", "omegam"], filled=True)
 plt.savefig("out/flat_lcdm_triangle.png", dpi=150, bbox_inches="tight")
 ```
 
-Notice how clean the workflow is: **CosmoRattle handles all the heavy sampling**, while Python is used strictly for post-processing and plotting.
+You can also compile a C/C++/Fortran likelihood on the fly (`cr.compile_shared_likelihood("my_like.c", "build/libmy_like.so")`) or run any Cobaya + CAMB YAML in parallel (`cr.run_cobaya(cobaya_yaml="configs/cobaya_models/camb_bao.yaml")`).
+
+Notice how clean the workflow is: **CosmoRattle's compiled binary handles all sampling**, while Python handles only configuration and plotting.
 
 ---
 
