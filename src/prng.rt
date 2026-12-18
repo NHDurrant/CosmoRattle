@@ -1,0 +1,139 @@
+//! Verified deterministic PRNG (`SplitMix64` seeding + `Xoshiro256**` stream).
+//!
+//! Pure wrapping `u64` arithmetic keeps every integer step total without
+//! overflow proof obligations. Float conversions derive strictly finite IEEE-754
+//! `binary64` values from the top 53 mantissa bits.
+
+/// SplitMix64 state used purely to expand a single 64-bit seed into 256 bits.
+#[derive(Clone, Copy)]
+pub struct SplitMix64 {
+    state: u64,
+}
+
+impl SplitMix64 {
+    #[total]
+    pub const fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    /// Advances the SplitMix64 state by the golden-ratio Weyl increment and mixes it.
+    #[total]
+    pub fn next_u64(&mut self) -> u64
+        ensures state_step { self.new.state ≡ specs.splitmix_step self.old.state }
+        ensures mixed { result ≡ specs.splitmix_mix (specs.splitmix_step self.old.state) }
+    {
+        let next = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15_u64);
+        self.state = next;
+        let mut z = next;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9_u64);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb_u64);
+        z ^ (z >> 31)
+    }
+}
+
+/// Xoshiro256** 256-bit pseudorandom number generator.
+///
+/// Period is $2^{256} - 1$ for any non-zero 4-word state. `seed_from_u64`
+/// replaces an all-zero expanded state with a fixed non-zero fallback so
+/// `non_zero` always holds.
+#[derive(Clone, Copy)]
+pub struct Rng {
+    s: [u64; 4],
+}
+
+impl Rng {
+    /// Seeds a Xoshiro256** stream from a 64-bit integer via SplitMix64.
+    #[total]
+    pub fn seed_from_u64(seed: u64) -> Self
+        ensures non_zero { specs.NonZeroState result.s }
+    {
+        let mut sm = SplitMix64::new(seed);
+        let s0 = sm.next_u64();
+        let s1 = sm.next_u64();
+        let s2 = sm.next_u64();
+        let s3 = sm.next_u64();
+        if (s0 | s1 | s2 | s3) == 0 {
+            Self {
+                s: [
+                    0x9e37_79b9_7f4a_7c15_u64,
+                    0xbf58_476d_1ce4_e5b9_u64,
+                    0x94d0_49bb_1331_11eb_u64,
+                    0xd1b5_4a32_d192_ed03_u64,
+                ],
+            }
+        } else {
+            Self { s: [s0, s1, s2, s3] }
+        }
+    }
+
+    /// Generates an independent stream for chain `chain_id` from a master seed.
+    #[total]
+    pub fn for_chain(master_seed: u64, chain_id: u64) -> Self
+        ensures non_zero { specs.NonZeroState result.s }
+    {
+        let mixed = master_seed ^ chain_id.wrapping_mul(0x9e37_79b9_7f4a_7c15_u64);
+        Self::seed_from_u64(mixed)
+    }
+
+    /// Generates the next 64-bit pseudorandom word using Xoshiro256**.
+    #[total]
+    pub fn next_u64(&mut self) -> u64 {
+        let result = self.s[1]
+            .wrapping_mul(5)
+            .rotate_left(7)
+            .wrapping_mul(9);
+
+        let t = self.s[1] << 17;
+
+        self.s[2] ^= self.s[0];
+        self.s[3] ^= self.s[1];
+        self.s[1] ^= self.s[2];
+        self.s[0] ^= self.s[3];
+
+        self.s[2] ^= t;
+        self.s[3] = self.s[3].rotate_left(45);
+
+        result
+    }
+
+    /// Extracts a uniform `u64` strictly bounded to `[0, 2^53)`.
+    #[total]
+    pub fn next_u53(&mut self) -> u64
+        ensures bounded { result < specs.two_pow_53 }
+    {
+        self.next_u64() >> 11
+    }
+
+    /// Uniform `f64` in `[0, 1)` constructed from the top 53 bits.
+    ///
+    /// Exact representation in IEEE-754 binary64: `mantissa * 2^-53`.
+    #[total]
+    pub fn next_f64_unit(&mut self) -> f64 {
+        let mantissa = self.next_u53();
+        let inv_2_53: f64 = 1.0 / 9_007_199_254_740_992.0; // 2^-53
+        (mantissa as f64) * inv_2_53
+    }
+
+    /// Uniform `f64` in the strictly open interval `(0, 1)`.
+    ///
+    /// Safe argument for `ln()` since the smallest output is `2^-54 > 0`.
+    #[total]
+    pub fn next_f64_open(&mut self) -> f64 {
+        let mantissa = self.next_u53();
+        let inv_2_53: f64 = 1.0 / 9_007_199_254_740_992.0; // 2^-53
+        ((mantissa as f64) + 0.5) * inv_2_53
+    }
+
+    /// Draws a standard normal variate `z ~ N(0, 1)` via Box–Muller transform.
+    ///
+    /// `u1` is drawn from `(0, 1)` so `ln(u1) < 0` and `-2 * ln(u1) > 0`,
+    /// avoiding `ln(0)` and negative square-root arguments.
+    #[total]
+    pub fn next_standard_normal(&mut self) -> f64 {
+        let u1 = self.next_f64_open();
+        let u2 = self.next_f64_unit();
+        let r = (-2.0 * u1.ln()).sqrt();
+        let theta = 6.283_185_307_179_586_476_925_f64 * u2; // 2 * pi
+        r * theta.cos()
+    }
+}

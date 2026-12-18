@@ -1,0 +1,99 @@
+//! Demo binary running multi-chain Adaptive Metropolis–Hastings on:
+//! 1. A 2D correlated Gaussian posterior
+//! 2. A synthetic flat LCDM (H0, Omega_m) distance-modulus + H(z) likelihood
+
+#![dialect(Rust)]
+
+use cosmo_mcmc::likelihood::{
+    FlatLcdmToy, FlatPrior, MultivariateGaussian, flat_lcdm_distance_modulus, flat_lcdm_ez,
+};
+use cosmo_mcmc::mcmc::{McmcConfig, run_multi_chain};
+
+fn main() {
+    println!("=== 1. 2D Correlated Gaussian Posterior ===");
+    let gauss = MultivariateGaussian::new(
+        vec![1.5, -2.0],
+        &[1.0, 0.8, 0.8, 2.0],
+        None,
+    );
+    let g_cfg = McmcConfig {
+        n_steps: 25_000,
+        burn_in: 5_000,
+        thin: 2,
+        adapt_start: 300,
+        adapt_interval: 100,
+        adapt_jitter: 1e-8,
+        tune_scale: true,
+        scale_sq_override: None,
+        seed: 2026_12_18,
+    };
+    let g_inits = vec![
+        vec![0.0, 0.0],
+        vec![3.5, -4.5],
+        vec![-1.5, 1.5],
+        vec![4.0, 2.0],
+    ];
+    let g_res = run_multi_chain(&gauss, &g_inits, &[0.5, 0.5], &g_cfg);
+    println!("  mean acceptance = {:.3}", g_res.mean_acceptance_rate());
+    for (i, s) in g_res.summaries.iter().enumerate() {
+        println!(
+            "  theta_{}: {:.4} +/- {:.4}  (split R-hat = {:.4}, ESS = {:.1})",
+            i, s.mean, s.std, s.rhat, s.ess
+        );
+    }
+
+    println!("\n=== 2. Flat LCDM Toy Likelihood (H0, Omega_m) ===");
+    let h0_true = 67.4;
+    let om_true = 0.315;
+    let z_mu = vec![0.05, 0.15, 0.30, 0.50, 0.70, 1.00, 1.30, 1.60];
+    let mu_obs: Vec<f64> = z_mu
+        .iter()
+        .map(|&z| flat_lcdm_distance_modulus(z, h0_true, om_true, 64))
+        .collect();
+    let mu_err = vec![0.08; z_mu.len()];
+
+    let z_hz = vec![0.10, 0.38, 0.51, 0.61, 1.48, 2.33];
+    let hz_obs: Vec<f64> = z_hz
+        .iter()
+        .map(|&z| h0_true * flat_lcdm_ez(z, om_true))
+        .collect();
+    let hz_err = vec![2.5, 2.0, 2.2, 2.5, 4.5, 7.0];
+
+    let lcdm = FlatLcdmToy {
+        z_mu,
+        mu_obs,
+        mu_err,
+        z_hz,
+        hz_obs,
+        hz_err,
+        n_quad: 64,
+        prior: FlatPrior::new(vec![50.0, 0.10], vec![90.0, 0.60]),
+    };
+
+    let l_cfg = McmcConfig {
+        n_steps: 20_000,
+        burn_in: 4_000,
+        thin: 2,
+        adapt_start: 300,
+        adapt_interval: 100,
+        adapt_jitter: 1e-8,
+        tune_scale: true,
+        scale_sq_override: None,
+        seed: 99_001,
+    };
+    let l_inits = vec![
+        vec![62.0, 0.22],
+        vec![73.0, 0.40],
+        vec![65.0, 0.36],
+        vec![70.0, 0.26],
+    ];
+    let l_res = run_multi_chain(&lcdm, &l_inits, &[1.0, 0.02], &l_cfg);
+    println!("  mean acceptance = {:.3}", l_res.mean_acceptance_rate());
+    let names = ["H0 [km/s/Mpc]", "Omega_m      "];
+    for (i, s) in l_res.summaries.iter().enumerate() {
+        println!(
+            "  {}: {:.4} +/- {:.4}  (split R-hat = {:.4}, ESS = {:.1})",
+            names[i], s.mean, s.std, s.rhat, s.ess
+        );
+    }
+}

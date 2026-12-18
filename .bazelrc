@@ -1,0 +1,5 @@
+# Copyright 2026
+# SPDX-License-Identifier: Apache-2.0
+
+# Options for Rattle's local path override.
+try-import %workspace%/../rattle-repo/rattle/user.bazelrc

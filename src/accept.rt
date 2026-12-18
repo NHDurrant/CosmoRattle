@@ -1,0 +1,63 @@
+//! Plain Rattle Metropolis–Hastings acceptance & bounds utilities.
+//!
+//! Keeps the critical accept/reject decision logic and finite-bound guards
+//! compact and directly expressible in AnTT specifications.
+
+/// Clamps an integer index counter to avoid exceeding a chain length.
+#[total]
+pub const fn clamp_index(idx: usize, len: usize) -> usize
+    requires { 0 < len }
+    ensures in_bounds { result < len }
+    ensures identity { idx < len → result ≡ idx }
+{
+    if idx < len {
+        idx
+    } else {
+        len - 1
+    }
+}
+
+/// Computes the exact number of post-burn-in retained samples after thinning.
+///
+/// Matches the sampling loop `for step in 0..n_steps { if step >= burn_in && (step - burn_in) % thin == 0 { keep } }`.
+#[total]
+pub const fn retained_samples(n_steps: usize, burn_in: usize, thin: usize) -> usize
+    requires { 0 < thin }
+    ensures empty_when_burned { n_steps ≤ burn_in → result ≡ 0 }
+{
+    if n_steps <= burn_in {
+        0
+    } else {
+        let post = n_steps - burn_in;
+        (post - 1) / thin + 1
+    }
+}
+
+/// Checks whether a parameter value lies within closed box prior bounds `[lo, hi]`.
+#[total]
+pub fn within_bounds(value: f64, lo: f64, hi: f64) -> bool {
+    value.is_finite() && value >= lo && value <= hi
+}
+
+/// Metropolis–Hastings acceptance rule in log-space.
+///
+/// Returns `true` iff the proposed state with log-posterior `log_p_prop`
+/// should be accepted over `log_p_curr` given a uniform draw `u` in `(0, 1)`.
+///
+/// Non-finite proposals (`NaN`, `+inf`, `-inf`) are strictly rejected so a
+/// numerical failure can never poison the Markov chain.
+#[total]
+pub fn mh_accept(log_p_curr: f64, log_p_prop: f64, u_open: f64) -> bool {
+    if !log_p_prop.is_finite() || !u_open.is_finite() || u_open <= 0.0 {
+        return false;
+    }
+    if !log_p_curr.is_finite() {
+        return true;
+    }
+    let log_alpha = log_p_prop - log_p_curr;
+    if log_alpha >= 0.0 {
+        true
+    } else {
+        u_open.ln() < log_alpha
+    }
+}

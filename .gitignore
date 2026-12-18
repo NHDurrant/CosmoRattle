@@ -1,0 +1,21 @@
+# Bazel build outputs
+/bazel-*
+
+# Rattle / Rust build artefacts
+/build/
+/target/
+*.o
+*.rlib
+*.rti
+
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+
+# OS / editor clutter
+.DS_Store
+*.swp
+*~

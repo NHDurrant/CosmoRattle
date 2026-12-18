@@ -1,0 +1,38 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, Some, bit_xor, eqb, false, length, ltb, refl, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≥◌, ◌⊎◌
+from native.List use get_elem?
+
+-- SplitMix64 constants in ℕ (reduced mod 2^64).
+abbrev pub two_pow_53 : ℕ
+two_pow_53 = 2 ^ 53
+
+abbrev pub two_pow_64 : ℕ
+two_pow_64 = 2 ^ 64
+
+abbrev pub splitmix_gamma : ℕ
+splitmix_gamma = 11400714819323198485  -- 0x9e3779b97f4a7c15
+
+abbrev pub splitmix_m1 : ℕ
+splitmix_m1 = 13787848793156543929     -- 0xbf58476d1ce4e5b9
+
+abbrev pub splitmix_m2 : ℕ
+splitmix_m2 = 10723151780598845931     -- 0x94d049bb133111eb
+
+abbrev pub splitmix_step : ℕ → ℕ
+splitmix_step s = (s + splitmix_gamma) % two_pow_64
+
+abbrev pub splitmix_mix : ℕ → ℕ
+splitmix_mix z0 =
+    let z1 = ((bit_xor z0 (z0 / 2 ^ 30)) * splitmix_m1) % two_pow_64 in
+    let z2 = ((bit_xor z1 (z1 / 2 ^ 27)) * splitmix_m2) % two_pow_64 in
+    bit_xor z2 (z2 / 2 ^ 31)
+
+-- Non-zero 4-word Xoshiro256** state predicate.
+abbrev pub NonZeroState : List ℕ → Type 0
+NonZeroState s =
+    (get_elem? s 0 ≢ Some 0) ⊎ (get_elem? s 1 ≢ Some 0) ⊎
+    (get_elem? s 2 ≢ Some 0) ⊎ (get_elem? s 3 ≢ Some 0)
