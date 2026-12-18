@@ -1,24 +1,47 @@
-//! Demo binary running multi-chain Adaptive Metropolis–Hastings on:
-//! 1. A 2D correlated Gaussian posterior
-//! 2. A synthetic flat LCDM (H0, Omega_m) distance-modulus + H(z) likelihood
+//! Demo & benchmark binary for CosmoRattle.
+//!
+//! Runs multi-chain parallel Adaptive Metropolis–Hastings on three test problems:
+//! 1. 2D correlated Gaussian posterior
+//! 2. 4D CMB/BAO-like correlated cosmological Gaussian (H0, ombh2, omch2, ns)
+//! 3. Flat LCDM toy likelihood (H0, Omega_m) using 16-point Gauss–Legendre D_C(z)
+//!
+//! Optional CLI flag: `--export-dir <dir>` writes GetDist/Cobaya-compatible chains
+//! (`gauss2d`, `cosmo4d`, `lcdm`) and timing stats for direct Cobaya comparison.
 
 #![dialect(Rust)]
+
+use std::env;
+use std::sync::Arc;
+use std::time::Instant;
 
 use cosmo_rattle::likelihood::{
     FlatLcdmToy, FlatPrior, MultivariateGaussian, flat_lcdm_distance_modulus, flat_lcdm_ez,
 };
-use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain};
+use cosmo_rattle::mcmc::{McmcConfig, export_getdist_chains, run_multi_chain_parallel};
 
 fn main() {
-    println!("=== 1. 2D Correlated Gaussian Posterior ===");
-    let gauss = MultivariateGaussian::new(
+    let args: Vec<String> = env::args().collect();
+    let mut export_dir: Option<String> = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--export-dir" && i + 1 < args.len() {
+            export_dir = Some(args[i + 1].clone());
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+
+    // ---- 1. 2D Correlated Gaussian ----
+    let t0 = Instant::now();
+    let gauss = Arc::new(MultivariateGaussian::new(
         vec![1.5, -2.0],
         &[1.0, 0.8, 0.8, 2.0],
         None,
-    );
+    ));
     let g_cfg = McmcConfig {
-        n_steps: 25_000,
-        burn_in: 5_000,
+        n_steps: 40_000,
+        burn_in: 6_000,
         thin: 2,
         adapt_start: 300,
         adapt_interval: 100,
@@ -33,22 +56,94 @@ fn main() {
         vec![-1.5, 1.5],
         vec![4.0, 2.0],
     ];
-    let g_res = run_multi_chain(&gauss, &g_inits, &[0.5, 0.5], &g_cfg);
-    println!("  mean acceptance = {:.3}", g_res.mean_acceptance_rate());
-    for (i, s) in g_res.summaries.iter().enumerate() {
+    let g_res = run_multi_chain_parallel(Arc::clone(&gauss), &g_inits, &[0.5, 0.5], &g_cfg);
+    let g_ms = t0.elapsed().as_secs_f64() * 1e3;
+    let g_rate = ((g_cfg.n_steps * g_inits.len()) as f64) / (g_ms * 1e-3);
+    println!("=== 1. 2D Correlated Gaussian ({:.2} ms, {:.0} steps/s) ===", g_ms, g_rate);
+    println!("  mean acceptance = {:.3}, max R-1 = {:.5}", g_res.mean_acceptance_rate(), g_res.max_r_minus_1());
+    for (idx, s) in g_res.summaries.iter().enumerate() {
         println!(
-            "  theta_{}: {:.4} +/- {:.4}  (split R-hat = {:.4}, ESS = {:.1})",
-            i, s.mean, s.std, s.rhat, s.ess
+            "  theta_{}: {:.4} +/- {:.4}  (split R-hat = {:.4}, R-1 = {:.5}, ESS = {:.1})",
+            idx, s.mean, s.std, s.rhat, s.r_minus_1, s.ess
         );
     }
+    if let Some(ref dir) = export_dir {
+        let root = format!("{}/gauss2d", dir);
+        export_getdist_chains(&root, &["theta0", "theta1"], &["\\theta_0", "\\theta_1"], &g_res.chains)
+            .expect("export gauss2d failed");
+    }
 
-    println!("\n=== 2. Flat LCDM Toy Likelihood (H0, Omega_m) ===");
+    // ---- 2. 4D CMB/BAO-like Correlated Cosmological Gaussian ----
+    // Parameters: [H0, omega_b, omega_c, n_s] with realistic Planck-like correlations.
+    let t1 = Instant::now();
+    let mean4 = vec![67.4, 0.02237, 0.1200, 0.9649];
+    let std4 = [0.54, 0.00015, 0.0012, 0.0042];
+    let corr4 = [
+        [1.00, 0.65, -0.88, 0.55],
+        [0.65, 1.00, -0.50, 0.45],
+        [-0.88, -0.50, 1.00, -0.60],
+        [0.55, 0.45, -0.60, 1.00],
+    ];
+    let mut cov4 = vec![0.0; 16];
+    for r in 0..4 {
+        for c in 0..4 {
+            cov4[r * 4 + c] = corr4[r][c] * std4[r] * std4[c];
+        }
+    }
+    let cosmo4 = Arc::new(MultivariateGaussian::new(mean4, &cov4, None));
+    let c4_cfg = McmcConfig {
+        n_steps: 60_000,
+        burn_in: 10_000,
+        thin: 2,
+        adapt_start: 400,
+        adapt_interval: 100,
+        adapt_jitter: 1e-12,
+        tune_scale: true,
+        scale_sq_override: None,
+        seed: 2026_0004,
+    };
+    let c4_inits = vec![
+        vec![66.5, 0.0221, 0.1220, 0.958],
+        vec![68.4, 0.0226, 0.1180, 0.971],
+        vec![67.0, 0.0225, 0.1210, 0.962],
+        vec![67.9, 0.0222, 0.1190, 0.968],
+    ];
+    let c4_res = run_multi_chain_parallel(
+        Arc::clone(&cosmo4),
+        &c4_inits,
+        &[0.4, 0.0001, 0.001, 0.003],
+        &c4_cfg,
+    );
+    let c4_ms = t1.elapsed().as_secs_f64() * 1e3;
+    let c4_rate = ((c4_cfg.n_steps * c4_inits.len()) as f64) / (c4_ms * 1e-3);
+    println!("\n=== 2. 4D CMB/BAO-like Gaussian ({:.2} ms, {:.0} steps/s) ===", c4_ms, c4_rate);
+    println!("  mean acceptance = {:.3}, max R-1 = {:.5}", c4_res.mean_acceptance_rate(), c4_res.max_r_minus_1());
+    let names4 = ["H0     ", "ombh2  ", "omch2  ", "ns     "];
+    for (idx, s) in c4_res.summaries.iter().enumerate() {
+        println!(
+            "  {}: {:.5} +/- {:.5}  (split R-hat = {:.4}, R-1 = {:.5}, ESS = {:.1})",
+            names4[idx], s.mean, s.std, s.rhat, s.r_minus_1, s.ess
+        );
+    }
+    if let Some(ref dir) = export_dir {
+        let root = format!("{}/cosmo4d", dir);
+        export_getdist_chains(
+            &root,
+            &["H0", "ombh2", "omch2", "ns"],
+            &["H_0", "\\Omega_b h^2", "\\Omega_c h^2", "n_s"],
+            &c4_res.chains,
+        )
+        .expect("export cosmo4d failed");
+    }
+
+    // ---- 3. Flat LCDM Toy Likelihood (H0, Omega_m) ----
+    let t2 = Instant::now();
     let h0_true = 67.4;
     let om_true = 0.315;
     let z_mu = vec![0.05, 0.15, 0.30, 0.50, 0.70, 1.00, 1.30, 1.60];
     let mu_obs: Vec<f64> = z_mu
         .iter()
-        .map(|&z| flat_lcdm_distance_modulus(z, h0_true, om_true, 64))
+        .map(|&z| flat_lcdm_distance_modulus(z, h0_true, om_true))
         .collect();
     let mu_err = vec![0.08; z_mu.len()];
 
@@ -59,20 +154,19 @@ fn main() {
         .collect();
     let hz_err = vec![2.5, 2.0, 2.2, 2.5, 4.5, 7.0];
 
-    let lcdm = FlatLcdmToy {
+    let lcdm = Arc::new(FlatLcdmToy::new(
         z_mu,
         mu_obs,
         mu_err,
         z_hz,
         hz_obs,
         hz_err,
-        n_quad: 64,
-        prior: FlatPrior::new(vec![50.0, 0.10], vec![90.0, 0.60]),
-    };
+        FlatPrior::new(vec![50.0, 0.10], vec![90.0, 0.60]),
+    ));
 
     let l_cfg = McmcConfig {
-        n_steps: 20_000,
-        burn_in: 4_000,
+        n_steps: 40_000,
+        burn_in: 6_000,
         thin: 2,
         adapt_start: 300,
         adapt_interval: 100,
@@ -87,13 +181,22 @@ fn main() {
         vec![65.0, 0.36],
         vec![70.0, 0.26],
     ];
-    let l_res = run_multi_chain(&lcdm, &l_inits, &[1.0, 0.02], &l_cfg);
-    println!("  mean acceptance = {:.3}", l_res.mean_acceptance_rate());
-    let names = ["H0 [km/s/Mpc]", "Omega_m      "];
-    for (i, s) in l_res.summaries.iter().enumerate() {
+    let l_res = run_multi_chain_parallel(Arc::clone(&lcdm), &l_inits, &[1.0, 0.02], &l_cfg);
+    let l_ms = t2.elapsed().as_secs_f64() * 1e3;
+    let l_rate = ((l_cfg.n_steps * l_inits.len()) as f64) / (l_ms * 1e-3);
+    println!("\n=== 3. Flat LCDM Toy Likelihood ({:.2} ms, {:.0} steps/s) ===", l_ms, l_rate);
+    println!("  mean acceptance = {:.3}, max R-1 = {:.5}", l_res.mean_acceptance_rate(), l_res.max_r_minus_1());
+    let names_l = ["H0 [km/s/Mpc]", "Omega_m      "];
+    for (idx, s) in l_res.summaries.iter().enumerate() {
         println!(
-            "  {}: {:.4} +/- {:.4}  (split R-hat = {:.4}, ESS = {:.1})",
-            names[i], s.mean, s.std, s.rhat, s.ess
+            "  {}: {:.4} +/- {:.4}  (split R-hat = {:.4}, R-1 = {:.5}, ESS = {:.1})",
+            names_l[idx], s.mean, s.std, s.rhat, s.r_minus_1, s.ess
         );
+    }
+    if let Some(ref dir) = export_dir {
+        let root = format!("{}/lcdm", dir);
+        export_getdist_chains(&root, &["H0", "omegam"], &["H_0", "\\Omega_m"], &l_res.chains)
+            .expect("export lcdm failed");
+        println!("\nExported GetDist chains to {}", dir);
     }
 }

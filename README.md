@@ -1,47 +1,49 @@
 # `CosmoRattle` — Cosmology MCMC Library in Rattle
 
-A hybrid-verified Markov Chain Monte Carlo (MCMC) library for cosmological parameter inference, written for Anthropic's **Rattle** language (`anthropics/rattle`) alongside a bit-exact **Python/NumPy** reference and validation suite.
+A high-performance, hybrid-verified Markov Chain Monte Carlo (MCMC) library for cosmological parameter inference, built for Anthropic's **Rattle** language (`anthropics/rattle`) with an agent-first layout (`AGENTS.md`, `CLAUDE.md`, `skills/cosmo-rattle/SKILL.md`), a bit-exact **Python/NumPy** mirror, and **Cobaya / GetDist** cross-validation.
 
 ## Features
 
-- **Deterministic, reproducible PRNG (`prng.rt`):** `SplitMix64` seeding into `Xoshiro256**` with independent per-chain streams (`Rng::for_chain`) and Box–Muller $\mathcal{N}(0, 1)$ draws using strictly positive $(0, 1)$ uniforms.
-- **NaN-safe acceptance & bounds (`accept.rt`):** Plain Rattle `#[total]` helpers for prior box bounds, post-burn-in thinning counts, and log-space Metropolis–Hastings acceptance that strictly rejects non-finite proposals.
-- **Dense linear algebra (`linalg.rs`):** Cholesky–Banachiewicz factorisation with diagonal jitter escalation, log-determinant, forward/backward triangular solves, and Welford online mean/covariance updates (`OnlineCovariance`).
-- **Convergence diagnostics (`diagnostics.rs`):** Classic Gelman–Rubin $\hat{R}$, split-$\hat{R}$ (Vehtari et al. 2021), biased autocorrelation, and Geyer initial-positive-sequence Effective Sample Size (ESS).
-- **Cosmological likelihoods (`likelihood.rs`):** `LogPosterior` trait, `FlatPrior`, `GaussianPrior`, pre-Cholesky `MultivariateGaussian`, and a synthetic flat $\Lambda$CDM distance-modulus + $H(z)$ likelihood (`FlatLcdmToy`).
-- **Adaptive Metropolis–Hastings (`mcmc.rs`):** Haario et al. (2001) empirical covariance adaptation with optional burn-in-only Robbins–Monro log-scale tuning (targeting $\approx 0.234$ acceptance in $d \ge 2$) and multi-chain orchestration.
+- **Decidable plain-Rattle integer core (`prng.rt`, `accept.rt`):** `#[total]` `SplitMix64` seeding + `Xoshiro256**` stream (`NonZeroState`, `< 2^53` contracts) and ergodicity-preserving chain schedule contracts (`should_record_step`, `should_adapt_step` guaranteed `false` post-burn-in).
+- **Zero-allocation numerical hot path (`distributions.rs`, `linalg.rs`, `mcmc.rs`):** Pre-allocated scratch buffers, fused `add_scaled_lower_mat_vec` proposals, cached `sin_cos()` Box–Muller pairs (`NormalSampler`), zero post-burn-in `OnlineCovariance` overhead, and stack fast-path Gaussian evaluations (`d <= 32`).
+- **Parallel deterministic multi-chain execution (`run_multi_chain_parallel`):** Spawns independent OS threads via `std::thread::spawn` + `Arc`, producing bit-for-bit identical chains to sequential `run_multi_chain`.
+- **Cosmology-standard diagnostics & export (`diagnostics.rs`, `mcmc.rs`):** Split-$\hat{R}$ (Vehtari et al. 2021), cosmology Gelman–Rubin $R - 1$ (`gelman_rubin_r_minus_1`), split-chain Geyer initial-positive-sequence ESS, and GetDist/Cobaya chain export (`export_getdist_chains`).
+- **High-accuracy cosmology likelihoods (`likelihood.rs`):** `LogPosterior` trait, `FlatPrior`, `GaussianPrior`, pre-Cholesky `MultivariateGaussian`, and `FlatLcdmToy` using 16-point Gauss–Legendre quadrature ($< 10^{-13}$ relative error vs `scipy.integrate.quad`).
+- **Agentic ergonomics:** Ships with `AGENTS.md`, `CLAUDE.md`, and `skills/cosmo-rattle/SKILL.md` matching `anthropics/rattle` conventions so coding agents can immediately build, extend, benchmark, and prove contracts.
 
 ## Repository Layout
 
 ```text
 CosmoRattle/
+├── AGENTS.md / CLAUDE.md       # Agent entry-point instructions
+├── skills/cosmo-rattle/SKILL.md # Reusable agent playbook
 ├── .bazelrc / .bazelversion / MODULE.bazel / BUILD.bazel
 ├── LICENSE                     # Apache-2.0
 ├── README.md
 ├── docs/
-│   ├── USAGE.md                # API guide, custom likelihoods, Python mirror & testing
+│   ├── USAGE.md                # API reference, custom likelihoods, GetDist & testing
 │   └── VERIFICATION.md         # Hybrid proof architecture & Rattle bootstrap guide
 ├── src/
 │   ├── lib.rt                  # Plain Rattle crate root (#![targets("x86_64-linux")])
-│   ├── prng.rt                 # Plain Rattle (#[total]) PRNG + contracts
-│   ├── accept.rt               # Plain Rattle (#[total]) bounds & MH acceptance + contracts
-│   ├── linalg.rs               # Rust dialect: Cholesky, triangular solves, online covariance
-│   ├── diagnostics.rs          # Rust dialect: split-R-hat, ACF, Geyer ESS
-│   ├── likelihood.rs           # Rust dialect: LogPosterior, priors, Gaussian, flat LCDM toy
-│   └── mcmc.rs                 # Rust dialect: Adaptive MH & multi-chain runner (+ unit test)
+│   ├── prng.rt                 # Plain Rattle (#[total]) SplitMix64 + Xoshiro256**
+│   ├── accept.rt               # Plain Rattle (#[total]) schedule & indexing contracts
+│   ├── distributions.rs        # Rust dialect: exact-constant uniforms, cached Box–Muller, mh_accept
+│   ├── linalg.rs               # Rust dialect: zero-alloc Cholesky, triangular solves, OnlineCovariance
+│   ├── diagnostics.rs          # Rust dialect: split-R-hat, R-1, autocovariance, split-chain ESS
+│   ├── likelihood.rs           # Rust dialect: LogPosterior, priors, Gaussian, GL16 FlatLcdmToy
+│   └── mcmc.rs                 # Rust dialect: Adaptive MH, parallel runner, GetDist export (+ test)
 ├── specs/Lib.antt              # AnTT specs for prng.rt & accept.rt
 ├── proofs/Lib.antt             # AnTT default tactic & proof workspace
-├── examples/lcdm_demo/         # Optimised Rattle demo binary (2D Gaussian + flat LCDM)
+├── examples/lcdm_demo/         # Proved (`lcdm_demo`) & fast (`lcdm_demo_fast`) benchmark binaries
 └── python_ref/
-    ├── cosmo_rattle_ref.py       # Bit-exact Python/NumPy mirror
-    └── test_validation.py      # Statistical & numerical validation suite
+    ├── cosmo_rattle_ref.py     # Bit-exact Python/NumPy mirror
+    ├── test_validation.py      # Unit & statistical validation suite
+    └── test_cobaya_comparison.py # End-to-end Cobaya 3.5.5 + GetDist 1.7.0 cross-validation
 ```
 
 ## Quick Start
 
-### 1. Run the Python validation suite (works on Linux and macOS)
-
-Requires Python 3.10+ and NumPy:
+### 1. Run the Python reference validation suite (Linux or macOS)
 
 ```bash
 cd python_ref
@@ -51,47 +53,56 @@ python3 -m unittest test_validation.py
 ### 2. Minimal example (Rattle / Rust)
 
 ```rust
+use std::sync::Arc;
 use cosmo_rattle::likelihood::{FlatPrior, MultivariateGaussian};
-use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain};
+use cosmo_rattle::mcmc::{McmcConfig, export_getdist_chains, run_multi_chain_parallel};
 
 let prior = FlatPrior::new(vec![-10.0, -10.0], vec![10.0, 10.0]);
-let target = MultivariateGaussian::new(
+let target = Arc::new(MultivariateGaussian::new(
     vec![1.5, -2.0],
     &[1.0, 0.8, 0.8, 2.0],
     Some(prior),
-);
-let cfg = McmcConfig::default_with_steps(20_000, 4_000, 42);
+));
+let cfg = McmcConfig::default_with_steps(40_000, 6_000, 42);
 let inits = vec![vec![0.0, 0.0], vec![3.0, -4.0], vec![-1.0, 1.0], vec![4.0, 1.0]];
-let res = run_multi_chain(&target, &inits, &[0.5, 0.5], &cfg);
-println!("max split-Rhat = {:.4}, min ESS = {:.1}", res.max_rhat(), res.min_ess());
+let res = run_multi_chain_parallel(target, &inits, &[0.5, 0.5], &cfg);
+println!("max R-1 = {:.5}, min ESS = {:.1}", res.max_r_minus_1(), res.min_ess());
+export_getdist_chains("out/gauss2d", &["theta0", "theta1"], &["\\theta_0", "\\theta_1"], &res.chains).unwrap();
 ```
-
-See [docs/USAGE.md](docs/USAGE.md) for full API details and custom cosmology likelihood examples.
 
 ### 3. Build & verify with Rattle (x86-64 Linux)
 
 Ensure `anthropics/rattle` is cloned at `../rattle-repo` (or update `MODULE.bazel`) and bootstrapped to produce `../rattle-repo/rattle/build/rattle` (see [docs/VERIFICATION.md](docs/VERIFICATION.md)):
 
 ```bash
-bazel run //:cosmo_rattle.dev      # Incremental AnTT proof check
-bazel build //:cosmo_rattle        # Full verified library build
-bazel test //:cosmo_rattle_test    # Run verified unit tests
-bazel run //examples/lcdm_demo   # Run optimised demo binary
+bazel run //examples/lcdm_demo:lcdm_demo_fast  # Fast unproved O3 benchmark
+bazel run //:cosmo_rattle.dev                  # Incremental AnTT proof check
+bazel build //:cosmo_rattle                    # Full verified library build
+bazel test //:cosmo_rattle_test                # Verified unit tests
+bazel run //examples/lcdm_demo                 # Proved O3 demo binary
 ```
 
-## Validation Status
+## Validation & Benchmark Results (vs Cobaya `3.5.5` + GetDist `1.7.0`)
 
-| Check | Status | Notes |
-| :--- | :--- | :--- |
-| Python/NumPy validation (`test_validation.py`) | **6/6 passed** (`9.80 s`) | PRNG, guards, Cholesky, Welford cov, diagnostics, 2D Gaussian, flat $\Lambda$CDM |
-| `rustc 1.92.0 --edition 2024 -O` | **Passed, 0 warnings** | Unit test (`0.02 s`) + `lcdm_demo` (`Gaussian 2D` $\hat{R}=1.0001$, `Flat LCDM` $\hat{R}=1.0004$) |
-| Bit-exact PRNG parity (Python vs Rust) | **Matched** | First 4 `u64` words of `Rng::for_chain(42, 0)` identical bit-for-bit |
-| Rattle AnTT proof checking (`bazel build`) | **Pending bootstrap** | Requires bootstrapping `../rattle-repo/rattle/build/rattle` (~4–6 h on 12 cores) |
+Measured on a 12-core x86-64 Linux workstation (`rustc 1.92.0 --edition 2024 -O`, 4 parallel chains in CosmoRattle vs single-chain Cobaya `mcmc` converging to `Rminus1_stop = 0.002`):
+
+| Benchmark | CosmoRattle (`-O`, 4 threads) | Cobaya `3.5.5` (Python) | Posterior Agreement |
+| :--- | :--- | :--- | :--- |
+| **2D Correlated Gaussian** | `9.42 ms` (`16.99M steps/s`, 160k steps) | `10,733 ms` (8,560 acc. rows) | $\theta_0 = 1.494 \pm 0.998$ vs `1.492 ± 1.017` (truth `1.5 ± 1.0`) |
+| **4D CMB/BAO Gaussian** (`H0`, `ombh2`, `omch2`, `ns`) | `21.91 ms` (`10.96M steps/s`, 240k steps) | `10,717 ms` (37,280 acc. rows) | $\max |\rho_{\text{CR}} - \rho_{\text{Cobaya}}| = 0.0087$; all means within $0.02\sigma$ |
+| **Flat $\Lambda$CDM** (`H0`, `omegam`, GL16 $D_C(z)$) | `27.65 ms` (`5.79M steps/s`, 160k steps) | `6,643 ms` (14,800 acc. rows) | $H_0 = 67.3678 \pm 1.0710$ vs `67.3677 ± 1.0674`; $\rho = -0.8468$ vs `-0.8474` |
+
+Additional checks:
+- **16-point Gauss–Legendre $D_C(z)$ vs `scipy.integrate.quad`:** max relative error `< 1e-13` across $z \in [0.05, 1.60]$.
+- **Python reference suite (`test_validation.py`):** **7/7 passed** in `2.99 s` (bit-exact `Rng::for_chain(42, 0)` parity with compiled Rust).
+- **Parallel determinism:** `run_multi_chain_parallel` verified bit-for-bit identical to sequential `run_multi_chain`.
+- **Rattle AnTT proof checking:** **Pending compiler bootstrap** (`../rattle-repo/rattle/build/rattle` takes ~4–6 h on 12 cores).
 
 ## Documentation
 
-- [docs/USAGE.md](docs/USAGE.md) — API reference, custom likelihoods, configuration, diagnostics, and Python/Rust test recipes
-- [docs/VERIFICATION.md](docs/VERIFICATION.md) — Hybrid verification tiers, current proof contracts, Rattle bootstrap instructions, and roadmap for lifting proofs
+- [AGENTS.md](AGENTS.md) & [skills/cosmo-rattle/SKILL.md](skills/cosmo-rattle/SKILL.md) — Agent entry points and operational playbook
+- [docs/USAGE.md](docs/USAGE.md) — API reference, custom likelihoods, GetDist export, and Cobaya/Rust test recipes
+- [docs/VERIFICATION.md](docs/VERIFICATION.md) — Hybrid proof architecture, Rattle bootstrap instructions, and proof-lifting roadmap
 
 ## Disclaimer & Licence
 

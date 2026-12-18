@@ -1,20 +1,21 @@
 # Verification Architecture & Rattle Workflow
 
-`CosmoRattle` is structured around Rattle's hybrid verification model so that critical deterministic logic carries explicit AnTT contracts immediately while heavier numerical modules get automatic memory-safety proofs first and can be lifted incrementally.
+`CosmoRattle` follows Anthropic's recommended design for fast, verified Rattle crates (`rattle/skills/rattle/references/large.md`): isolate decidable invariants into small, pure plain-Rattle `.rt` modules while keeping floating-point heuristics and hot loops in Rattle's Rust dialect (`.rs`), where Rattle still proves full memory safety automatically.
 
 ## Verification Tiers
 
 | Module | Dialect | Current Guarantees |
 | :--- | :--- | :--- |
 | `src/lib.rt` | Plain Rattle | Target pinned to `x86_64-linux` |
-| `src/prng.rt` | Plain Rattle (`#[total]`) | Contracts on `SplitMix64::next_u64`, `Rng::seed_from_u64`, `Rng::for_chain` (`NonZeroState`), and `Rng::next_u53` (`< 2^53`) |
-| `src/accept.rt` | Plain Rattle (`#[total]`) | Contracts on `clamp_index` (`< len`, identity), `retained_samples` (`0` when `n_steps <= burn_in`), plus NaN-safe `mh_accept` |
-| `src/linalg.rs` | Rattle Rust dialect | Automatic memory safety (checked indexing/overflow, no `unsafe`) |
-| `src/diagnostics.rs` | Rattle Rust dialect | Automatic memory safety (checked indexing/overflow, no `unsafe`) |
-| `src/likelihood.rs` | Rattle Rust dialect | Automatic memory safety (checked indexing/overflow, no `unsafe`) |
-| `src/mcmc.rs` | Rattle Rust dialect | Automatic memory safety (checked indexing/overflow, no `unsafe`) |
+| `src/prng.rt` | Plain Rattle (`#[total]`) | Pure wrapping `u64` arithmetic (zero overflow/float-NaN goals); `SplitMix64::next_u64` functional spec, `Rng::seed_from_u64` & `Rng::for_chain` (`NonZeroState`), `Rng::next_u53` (`< 2^53`) |
+| `src/accept.rt` | Plain Rattle (`#[total]`) | Pure `usize` invariants: `clamp_index` (`< len`, identity), `retained_samples` (`0` when `n_steps <= burn_in`), `should_record_step` (`false` during burn-in), `should_adapt_step` (`false` post-burn-in & when `adapt_interval == 0`) |
+| `src/distributions.rs` | Rattle Rust dialect | Automatic memory safety (checked indexing/overflow, no `unsafe`) |
+| `src/linalg.rs` | Rattle Rust dialect | Automatic memory safety (zero-allocation `_into` kernels, no `unsafe`) |
+| `src/diagnostics.rs` | Rattle Rust dialect | Automatic memory safety (split-$\hat{R}$, $R - 1$, split-chain ESS) |
+| `src/likelihood.rs` | Rattle Rust dialect | Automatic memory safety (stack fast-path Gaussian, GL16 flat $\Lambda$CDM) |
+| `src/mcmc.rs` | Rattle Rust dialect | Automatic memory safety + verified `std::thread::spawn` parallelism |
 
-> **Current status:** Numerical correctness and bit-exact PRNG parity have been verified via `python_ref/test_validation.py` and `rustc 1.92.0 --edition 2024 -O`. Formal AnTT proof checking has **not yet been executed** because `anthropics/rattle` does not publish prebuilt binaries and `build/rattle` must be bootstrapped first.
+> **Current status:** Numerical accuracy, bit-exact PRNG parity, parallel determinism, and statistical agreement against Python **Cobaya `3.5.5`** + **GetDist `1.7.0`** have been verified on x86-64 Linux. Formal AnTT proof checking via `bazel build` has **not yet been executed** because `anthropics/rattle` ships no prebuilt binaries and `build/rattle` must be bootstrapped first.
 
 ## Bootstrapping Rattle on x86-64 Linux
 
@@ -35,33 +36,35 @@ cd ../rattle
 
 The resulting compiler binary is written to `../rattle-repo/rattle/build/rattle`.
 
-## Checking & Closing Proof Goals
+## Fast Benchmarking & Checking Proof Goals
 
 From the root of `CosmoRattle/`:
 
 ```bash
-# Fast incremental check during proof development
+# 1. Fast unproved O3 benchmark binary (per Rattle large.md workflow)
+bazel run //examples/lcdm_demo:lcdm_demo_fast
+
+# 2. Incremental proof check during development
 bazel run //:cosmo_rattle.dev
-
-# Restrict to a single function prefix
 bazel run //:cosmo_rattle.dev -- --only prng
+bazel run //:cosmo_rattle.dev -- --only accept
 
-# Full verified build (fails if any proof goal remains open)
+# 3. Full verified build + verified unit test runner (rattle_test)
 bazel build //:cosmo_rattle
-
-# Verified unit tests and optimised demo binary
 bazel test //:cosmo_rattle_test
+
+# 4. Proved O3 demo executable
 bazel run //examples/lcdm_demo
 ```
 
 When `bazel run //:cosmo_rattle.dev` prints an open goal:
 1. Check whether the goal is true from the printed facts; if not, strengthen a precondition, loop invariant, or callee `ensures` clause.
 2. Otherwise, add a lemma to `default_tactic` in `proofs/Lib.antt` or discharge that goal explicitly by referencing its generated name from `Rattle.cosmo_rattle.crate.needs`.
-3. Confirm `bazel build //:cosmo_rattle` exits with `0` (remember `.dev` does not produce a final verdict).
+3. Confirm `bazel build //:cosmo_rattle` exits with `0` (`.dev` does not produce a final verdict).
 
 ## Planned Proof-Lifting Roadmap
 
 1. Close all open AnTT goals reported for `src/prng.rt` and `src/accept.rt` against `specs/Lib.antt`.
-2. Add explicit finite/non-NaN contracts (`IsFinite` or `MaybeNan<f64>`) to `next_f64_unit`, `next_f64_open`, `next_standard_normal`, and `mh_accept`.
-3. Lift `src/linalg.rs` to plain `.rt` with invariants on matrix dimensions (`length m ≡ d * d`), symmetry, and positive Cholesky pivots.
-4. Lift `src/diagnostics.rs` bounds (`split_rhat`, `effective_sample_size` clamped to `[1, M*N]`).
+2. Add `MaybeNan<f64>` / `IsFinite` contracts to `distributions.rs` (`next_f64_unit`, `next_f64_open`, `mh_accept`).
+3. Lift `src/linalg.rs` Cholesky & `OnlineCovariance` dimension/pivot invariants to plain `.rt`.
+4. Add SIMD (`core::simd`) batch evaluation for high-dimensional likelihoods (`d >= 8`) once profiled against `lcdm_demo_fast`.

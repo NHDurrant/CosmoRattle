@@ -1,16 +1,24 @@
-//! Adaptive Metropolis–Hastings sampler (Haario et al. 2001) with optional
-//! Robbins–Monro log-scale tuning and multi-chain convergence diagnostics.
+//! Zero-allocation Adaptive Metropolis–Hastings sampler (Haario et al. 2001),
+//! parallel multi-chain runner, and GetDist/Cobaya chain exporter.
 //!
 //! Optimal Gaussian proposal scaling follows Gelman, Roberts & Gilks (1996):
-//! `s_d = 2.38^2 / d`.
+//! `s_d = 2.38^2 / d`. Both empirical covariance updates and Robbins–Monro scale
+//! tuning are strictly confined to `step < burn_in` (enforced by plain-Rattle
+//! `accept::should_adapt_step`), guaranteeing exact Markov stationarity for all
+//! recorded samples.
 
-use crate::accept::{mh_accept, retained_samples};
+use std::fs::File;
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::thread;
+
+use crate::accept::{retained_samples, should_adapt_step, should_record_step};
 use crate::diagnostics::{ChainSummary, summarise_parameter};
+use crate::distributions::{NormalSampler, mh_accept};
 use crate::likelihood::LogPosterior;
 use crate::linalg::{
-    OnlineCovariance, cholesky_with_jitter, diag_matrix, lower_mat_vec,
+    OnlineCovariance, add_scaled_lower_mat_vec, cholesky_with_jitter_into, diag_matrix,
 };
-use crate::prng::Rng;
 
 /// Configuration for a single-chain or multi-chain Adaptive Metropolis run.
 #[derive(Clone)]
@@ -23,7 +31,7 @@ pub struct McmcConfig {
     pub thin: usize,
     /// Number of steps before enabling empirical covariance adaptation.
     pub adapt_start: usize,
-    /// Recompute the proposal Cholesky factor every `adapt_interval` steps.
+    /// Recompute the proposal Cholesky factor every `adapt_interval` steps (`0` disables).
     pub adapt_interval: usize,
     /// Small diagonal regularisation added to the proposal covariance (`epsilon * I`).
     pub adapt_jitter: f64,
@@ -64,10 +72,12 @@ pub struct Chain {
 }
 
 impl Chain {
+    #[inline]
     pub fn n_retained(&self) -> usize {
         self.log_posteriors.len()
     }
 
+    #[inline]
     pub fn acceptance_rate(&self) -> f64 {
         if self.n_steps == 0 {
             0.0
@@ -106,6 +116,16 @@ impl SamplerResult {
         m
     }
 
+    pub fn max_r_minus_1(&self) -> f64 {
+        let mut m = 0.0;
+        for s in &self.summaries {
+            if s.r_minus_1 > m || s.r_minus_1.is_nan() {
+                m = s.r_minus_1;
+            }
+        }
+        m
+    }
+
     pub fn min_ess(&self) -> f64 {
         let mut m = f64::INFINITY;
         for s in &self.summaries {
@@ -128,7 +148,7 @@ impl SamplerResult {
     }
 }
 
-/// Runs a single Adaptive Metropolis–Hastings chain.
+/// Runs a single Adaptive Metropolis–Hastings chain with zero inner-loop heap allocations.
 pub fn run_adaptive_mh<P: LogPosterior>(
     target: &P,
     initial: &[f64],
@@ -141,7 +161,7 @@ pub fn run_adaptive_mh<P: LogPosterior>(
     assert_eq!(initial_cov.len(), d * d, "run_adaptive_mh: cov size mismatch");
     assert!(config.thin >= 1, "run_adaptive_mh: thin must be >= 1");
 
-    let mut rng = Rng::for_chain(config.seed, chain_id);
+    let mut sampler = NormalSampler::for_chain(config.seed, chain_id);
     let mut theta = initial.to_vec();
     let mut log_p = target.log_posterior(&theta);
     assert!(
@@ -153,12 +173,29 @@ pub fn run_adaptive_mh<P: LogPosterior>(
         Some(v) => v,
         None => (2.38 * 2.38) / (d as f64),
     };
-    let mut base_cov = initial_cov.to_vec();
-    let mut prop_chol = cholesky_with_jitter(&base_cov, d, config.adapt_jitter, 12)
-        .expect("run_adaptive_mh: initial_cov must be positive definite");
+    let mut scale = scale_sq.sqrt();
 
+    let mut emp_cov = vec![0.0; d * d];
+    let mut reg_buf = vec![0.0; d * d];
+    let mut prop_chol = vec![0.0; d * d];
+    let mut cand_chol = vec![0.0; d * d];
+    assert!(
+        cholesky_with_jitter_into(
+            initial_cov,
+            d,
+            config.adapt_jitter,
+            12,
+            &mut reg_buf,
+            &mut prop_chol,
+        ),
+        "run_adaptive_mh: initial_cov must be positive definite"
+    );
+
+    let adapt_enabled = config.adapt_interval > 0 && config.burn_in > 0;
     let mut online_cov = OnlineCovariance::new(d);
-    online_cov.update(&theta);
+    if adapt_enabled {
+        online_cov.update(&theta);
+    }
 
     let n_keep = retained_samples(config.n_steps, config.burn_in, config.thin);
     let mut samples = Vec::with_capacity(n_keep * d);
@@ -170,17 +207,11 @@ pub fn run_adaptive_mh<P: LogPosterior>(
     let mut proposal = vec![0.0; d];
 
     for step in 0..config.n_steps {
-        for i in 0..d {
-            z[i] = rng.next_standard_normal();
-        }
-        let step_vec = lower_mat_vec(&prop_chol, &z, d);
-        let scale = scale_sq.sqrt();
-        for i in 0..d {
-            proposal[i] = theta[i] + scale * step_vec[i];
-        }
+        sampler.fill_standard_normals(&mut z);
+        add_scaled_lower_mat_vec(&theta, scale, &prop_chol, &z, d, &mut proposal);
 
         let log_p_prop = target.log_posterior(&proposal);
-        let u = rng.next_f64_open();
+        let u = sampler.next_f64_open();
         let accepted = mh_accept(log_p, log_p_prop, u);
         if accepted {
             theta.copy_from_slice(&proposal);
@@ -188,37 +219,40 @@ pub fn run_adaptive_mh<P: LogPosterior>(
             n_accepted += 1;
         }
 
-        // Track full chain trajectory for covariance adaptation during burn-in / adaptation.
-        if step < config.burn_in || config.adapt_interval > 0 {
+        // Only update empirical covariance during burn-in (zero wasted O(d^2) work post-burn-in).
+        if adapt_enabled && step < config.burn_in {
             online_cov.update(&theta);
         }
 
-        // Robbins–Monro log-scale tuning during burn-in only (preserves ergodicity post-burn-in).
+        // Robbins–Monro log-scale tuning during burn-in only.
         if config.tune_scale && step < config.burn_in {
             let gamma = 1.0 / ((step as f64) + 10.0).powf(0.6);
             let ind = if accepted { 1.0 } else { 0.0 };
             let log_s = (scale_sq.ln() + gamma * (ind - target_accept)).clamp(-15.0, 15.0);
             scale_sq = log_s.exp();
+            scale = scale_sq.sqrt();
         }
 
-        // Haario et al. (2001) covariance update during burn-in.
-        if config.adapt_interval > 0
-            && step >= config.adapt_start
-            && step < config.burn_in
-            && (step - config.adapt_start) % config.adapt_interval == 0
+        // Haario et al. (2001) empirical covariance adaptation strictly during burn-in.
+        if should_adapt_step(step, config.burn_in, config.adapt_start, config.adapt_interval)
+            && online_cov.covariance_into(&mut emp_cov)
         {
-            if let Some(emp) = online_cov.covariance() {
-                base_cov = emp;
-                for i in 0..d {
-                    base_cov[i * d + i] += config.adapt_jitter;
-                }
-                if let Some(l) = cholesky_with_jitter(&base_cov, d, config.adapt_jitter, 12) {
-                    prop_chol = l;
-                }
+            for i in 0..d {
+                emp_cov[i * d + i] += config.adapt_jitter;
+            }
+            if cholesky_with_jitter_into(
+                &emp_cov,
+                d,
+                config.adapt_jitter,
+                12,
+                &mut reg_buf,
+                &mut cand_chol,
+            ) {
+                prop_chol.copy_from_slice(&cand_chol);
             }
         }
 
-        if step >= config.burn_in && (step - config.burn_in) % config.thin == 0 {
+        if should_record_step(step, config.burn_in, config.thin) {
             samples.extend_from_slice(&theta);
             log_posteriors.push(log_p);
         }
@@ -234,7 +268,17 @@ pub fn run_adaptive_mh<P: LogPosterior>(
     }
 }
 
-/// Runs multiple independent Adaptive MH chains and computes per-parameter split-R-hat & ESS.
+fn summarise_chains(chains: Vec<Chain>, d: usize) -> SamplerResult {
+    let mut summaries = Vec::with_capacity(d);
+    for p in 0..d {
+        let traces: Vec<Vec<f64>> = chains.iter().map(|c| c.parameter_trace(p)).collect();
+        let refs: Vec<&[f64]> = traces.iter().map(|t| t.as_slice()).collect();
+        summaries.push(summarise_parameter(&refs));
+    }
+    SamplerResult { chains, summaries }
+}
+
+/// Runs multiple independent Adaptive MH chains sequentially.
 pub fn run_multi_chain<P: LogPosterior>(
     target: &P,
     initials: &[Vec<f64>],
@@ -255,15 +299,96 @@ pub fn run_multi_chain<P: LogPosterior>(
     for (idx, init) in initials.iter().enumerate() {
         chains.push(run_adaptive_mh(target, init, &init_cov, config, idx as u64));
     }
+    summarise_chains(chains, d)
+}
 
-    let mut summaries = Vec::with_capacity(d);
-    for p in 0..d {
-        let traces: Vec<Vec<f64>> = chains.iter().map(|c| c.parameter_trace(p)).collect();
-        let refs: Vec<&[f64]> = traces.iter().map(|t| t.as_slice()).collect();
-        summaries.push(summarise_parameter(&refs));
+/// Runs multiple independent Adaptive MH chains in parallel across OS threads.
+///
+/// Produces bit-for-bit identical chains to `run_multi_chain` because each thread
+/// derives its own deterministic `NormalSampler::for_chain(config.seed, chain_id)`.
+pub fn run_multi_chain_parallel<P: LogPosterior + Send + Sync + 'static>(
+    target: Arc<P>,
+    initials: &[Vec<f64>],
+    initial_stds: &[f64],
+    config: &McmcConfig,
+) -> SamplerResult {
+    let d = target.dim();
+    assert!(
+        !initials.is_empty(),
+        "run_multi_chain_parallel: need at least 1 chain"
+    );
+    assert_eq!(
+        initial_stds.len(),
+        d,
+        "run_multi_chain_parallel: std length mismatch"
+    );
+
+    let mut var_diag = vec![0.0; d];
+    for i in 0..d {
+        var_diag[i] = initial_stds[i] * initial_stds[i];
+    }
+    let init_cov = Arc::new(diag_matrix(&var_diag));
+
+    let mut handles = Vec::with_capacity(initials.len());
+    for (idx, init) in initials.iter().enumerate() {
+        let t = Arc::clone(&target);
+        let cov = Arc::clone(&init_cov);
+        let init_owned = init.clone();
+        let cfg = config.clone();
+        handles.push(thread::spawn(move || {
+            run_adaptive_mh(t.as_ref(), &init_owned, cov.as_slice(), &cfg, idx as u64)
+        }));
     }
 
-    SamplerResult { chains, summaries }
+    let mut chains = Vec::with_capacity(handles.len());
+    for h in handles {
+        chains.push(h.join().expect("chain worker thread panicked"));
+    }
+    summarise_chains(chains, d)
+}
+
+/// Exports chains in GetDist / Cobaya text format:
+/// - `<root>_1.txt`, `<root>_2.txt`, ... with columns: `weight  minuslogpost  p_0  p_1 ...`
+/// - `<root>.paramnames` listing parameter names and LaTeX labels
+///
+/// Output files can be loaded directly with `getdist.loadMCSamples(root)`.
+pub fn export_getdist_chains(
+    root: &str,
+    param_names: &[&str],
+    param_labels: &[&str],
+    chains: &[Chain],
+) -> io::Result<()> {
+    assert_eq!(
+        param_names.len(),
+        param_labels.len(),
+        "export_getdist_chains: name/label count mismatch"
+    );
+    let mut pn_file = File::create(format!("{}.paramnames", root))?;
+    for i in 0..param_names.len() {
+        writeln!(pn_file, "{}\t{}", param_names[i], param_labels[i])?;
+    }
+
+    for (idx, chain) in chains.iter().enumerate() {
+        assert_eq!(
+            chain.dim,
+            param_names.len(),
+            "export_getdist_chains: chain dim mismatch"
+        );
+        let mut f = File::create(format!("{}_{}.txt", root, idx + 1))?;
+        let mut buf = String::with_capacity(chain.n_retained() * (24 + chain.dim * 22));
+        for s in 0..chain.n_retained() {
+            use std::fmt::Write as _;
+            let minus_log_post = -chain.log_posteriors[s];
+            let _ = write!(buf, "1.0 {:.12e}", minus_log_post);
+            let base = s * chain.dim;
+            for p in 0..chain.dim {
+                let _ = write!(buf, " {:.12e}", chain.samples[base + p]);
+            }
+            buf.push('\n');
+        }
+        f.write_all(buf.as_bytes())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -275,7 +400,7 @@ mod tests {
     fn test_2d_correlated_gaussian_recovery() {
         let mean = vec![1.5, -2.0];
         let cov = vec![1.0, 0.8, 0.8, 2.0];
-        let target = MultivariateGaussian::new(mean.clone(), &cov, None);
+        let target = Arc::new(MultivariateGaussian::new(mean.clone(), &cov, None));
         let config = McmcConfig {
             n_steps: 20_000,
             burn_in: 4_000,
@@ -293,10 +418,18 @@ mod tests {
             vec![-1.0, 1.0],
             vec![4.0, 1.0],
         ];
-        let res = run_multi_chain(&target, &initials, &[0.5, 0.5], &config);
-        assert!(res.max_rhat() < 1.02, "R-hat too high: {}", res.max_rhat());
-        assert!((res.summaries[0].mean - mean[0]).abs() < 0.08);
-        assert!((res.summaries[1].mean - mean[1]).abs() < 0.12);
-        assert!(res.min_ess() > 500.0, "ESS too low: {}", res.min_ess());
+        let seq = run_multi_chain(target.as_ref(), &initials, &[0.5, 0.5], &config);
+        let par = run_multi_chain_parallel(Arc::clone(&target), &initials, &[0.5, 0.5], &config);
+        // Parallel execution must match sequential bit-for-bit.
+        assert_eq!(seq.chains[0].samples, par.chains[0].samples);
+        assert!(par.max_rhat() < 1.02, "R-hat too high: {}", par.max_rhat());
+        assert!(
+            par.max_r_minus_1() < 0.02,
+            "R-1 too high: {}",
+            par.max_r_minus_1()
+        );
+        assert!((par.summaries[0].mean - mean[0]).abs() < 0.08);
+        assert!((par.summaries[1].mean - mean[1]).abs() < 0.12);
+        assert!(par.min_ess() > 500.0, "ESS too low: {}", par.min_ess());
     }
 }

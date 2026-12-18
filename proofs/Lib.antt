@@ -4,10 +4,9 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.core.specs.Lemmas.Auto use with_powers
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements, with_lists, with_powers
 
--- Default tactic for discharging arithmetic, wrapping, and bounds obligations.
--- Note: verify individual goals interactively once `build/rattle` is bootstrapped
--- via `bazel run //:cosmo_rattle.dev`.
-pub ruleset default_tactic = (auto, with_powers)
+-- Default tactic for discharging pure-integer PRNG, schedule, and bounds obligations.
+-- Verify interactively once `build/rattle` is bootstrapped via:
+--   `bazel run //:cosmo_rattle.dev`
+pub ruleset default_tactic = (auto, with_powers, with_elements, with_lists)

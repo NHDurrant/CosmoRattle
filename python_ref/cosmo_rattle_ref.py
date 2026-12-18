@@ -1,8 +1,9 @@
-"""Exact Python/NumPy reference mirror of the Rattle `cosmo_rattle` library.
+"""Exact Python/NumPy reference mirror of the CosmoRattle (`cosmo_rattle`) library.
 
-Every bit-level PRNG operation, Cholesky factorisation, adaptive covariance
-update, Metropolis-Hastings acceptance guard, split R-hat, and Geyer ESS
-mirrors the Rattle sources in `../src/`.
+Every bit-level PRNG operation, cached Box–Muller `NormalSampler`, scheduling
+invariant, Cholesky factorisation, 16-point Gauss–Legendre cosmology integral,
+adaptive covariance update, Metropolis–Hastings guard, split-R-hat, R-1, and
+split-chain Geyer ESS mirrors the Rattle sources in `../src/`.
 """
 
 from __future__ import annotations
@@ -14,9 +15,29 @@ from typing import Callable, List, Optional, Sequence, Tuple
 import numpy as np
 
 MASK64 = (1 << 64) - 1
-TWO_POW_53_INV = 1.0 / 9_007_199_254_740_992.0  # 2^-53
+INV_2_53 = 1.110_223_024_625_156_5e-16  # Exact IEEE-754 binary64 value of 2^-53
 SPEED_OF_LIGHT_KM_S = 299_792.458
 TWO_PI = 6.283_185_307_179_586_476_925
+
+# Exact 16-point Gauss–Legendre nodes & weights on [0, 1] (matches src/likelihood.rs).
+GL16_UNIT: Tuple[Tuple[float, float], ...] = (
+    (5.299_532_504_175_030_74e-03, 1.357_622_970_587_702_91e-02),
+    (2.771_248_846_338_369_99e-02, 3.112_676_196_932_388_78e-02),
+    (6.718_439_880_608_412_24e-02, 4.757_925_584_124_644_84e-02),
+    (1.222_977_958_224_985_01e-01, 6.231_448_562_776_697_31e-02),
+    (1.910_618_777_986_781_15e-01, 7.479_799_440_828_840_96e-02),
+    (2.709_916_111_713_863_15e-01, 8.457_825_969_750_128_18e-02),
+    (3.591_982_246_103_705_42e-01, 9.130_170_752_246_180_58e-02),
+    (4.524_937_450_811_812_87e-01, 9.472_530_522_753_423_72e-02),
+    (5.475_062_549_188_187_69e-01, 9.472_530_522_753_423_72e-02),
+    (6.408_017_753_896_294_58e-01, 9.130_170_752_246_180_58e-02),
+    (7.290_083_888_286_136_29e-01, 8.457_825_969_750_128_18e-02),
+    (8.089_381_222_013_218_85e-01, 7.479_799_440_828_840_96e-02),
+    (8.777_022_041_775_015_55e-01, 6.231_448_562_776_697_31e-02),
+    (9.328_156_011_939_159_33e-01, 4.757_925_584_124_644_84e-02),
+    (9.722_875_115_366_163_00e-01, 3.112_676_196_932_388_78e-02),
+    (9.947_004_674_958_249_69e-01, 1.357_622_970_587_702_91e-02),
+)
 
 
 def _rotl64(x: int, k: int) -> int:
@@ -50,7 +71,7 @@ class Rng:
         s1 = sm.next_u64()
         s2 = sm.next_u64()
         s3 = sm.next_u64()
-        if (s0 | s1 | s2 | s3) == 0:
+        if s0 == 0 and s1 == 0 and s2 == 0 and s3 == 0:
             return cls(
                 [
                     0x9E37_79B9_7F4A_7C15,
@@ -81,17 +102,54 @@ class Rng:
     def next_u53(self) -> int:
         return self.next_u64() >> 11
 
+
+class NormalSampler:
+    """Exact mirror of `src/distributions.rs::NormalSampler` (cached Box–Muller)."""
+
+    def __init__(self, rng: Rng) -> None:
+        self.rng = rng
+        self.has_spare = False
+        self.spare = 0.0
+
+    @classmethod
+    def for_chain(cls, master_seed: int, chain_id: int) -> "NormalSampler":
+        return cls(Rng.for_chain(master_seed, chain_id))
+
     def next_f64_unit(self) -> float:
-        return float(self.next_u53()) * TWO_POW_53_INV
+        return float(self.rng.next_u53()) * INV_2_53
 
     def next_f64_open(self) -> float:
-        return (float(self.next_u53()) + 0.5) * TWO_POW_53_INV
+        return (float(self.rng.next_u53()) + 0.5) * INV_2_53
 
     def next_standard_normal(self) -> float:
+        if self.has_spare:
+            self.has_spare = False
+            return self.spare
         u1 = self.next_f64_open()
         u2 = self.next_f64_unit()
         r = math.sqrt(-2.0 * math.log(u1))
-        return r * math.cos(TWO_PI * u2)
+        theta = TWO_PI * u2
+        self.spare = r * math.sin(theta)
+        self.has_spare = True
+        return r * math.cos(theta)
+
+    def fill_standard_normals(self, out: np.ndarray) -> None:
+        i = 0
+        n = len(out)
+        if self.has_spare and i < n:
+            out[i] = self.spare
+            self.has_spare = False
+            i += 1
+        while i + 1 < n:
+            u1 = self.next_f64_open()
+            u2 = self.next_f64_unit()
+            r = math.sqrt(-2.0 * math.log(u1))
+            theta = TWO_PI * u2
+            out[i] = r * math.cos(theta)
+            out[i + 1] = r * math.sin(theta)
+            i += 2
+        if i < n:
+            out[i] = self.next_standard_normal()
 
 
 def retained_samples(n_steps: int, burn_in: int, thin: int) -> int:
@@ -99,6 +157,20 @@ def retained_samples(n_steps: int, burn_in: int, thin: int) -> int:
     if n_steps <= burn_in:
         return 0
     return (n_steps - burn_in - 1) // thin + 1
+
+
+def should_record_step(step: int, burn_in: int, thin: int) -> bool:
+    assert thin > 0
+    return step >= burn_in and (step - burn_in) % thin == 0
+
+
+def should_adapt_step(step: int, burn_in: int, adapt_start: int, adapt_interval: int) -> bool:
+    return (
+        adapt_interval > 0
+        and step >= adapt_start
+        and step < burn_in
+        and (step - adapt_start) % adapt_interval == 0
+    )
 
 
 def mh_accept(log_p_curr: float, log_p_prop: float, u_open: float) -> bool:
@@ -200,6 +272,17 @@ def gelman_rubin_rhat(chains: Sequence[np.ndarray]) -> float:
     return math.sqrt(var_hat / w)
 
 
+def gelman_rubin_r_minus_1(chains: Sequence[np.ndarray]) -> float:
+    m = len(chains)
+    means = np.array([np.mean(c) for c in chains])
+    vars_ = np.array([np.var(c, ddof=1) for c in chains])
+    w = float(np.mean(vars_))
+    var_means = float(np.var(means, ddof=1)) if m >= 2 else 0.0
+    if w <= 0.0:
+        return 0.0 if var_means <= 0.0 else math.inf
+    return var_means / w
+
+
 def split_rhat(chains: Sequence[np.ndarray]) -> float:
     n = len(chains[0])
     half = n // 2
@@ -210,48 +293,51 @@ def split_rhat(chains: Sequence[np.ndarray]) -> float:
     return gelman_rubin_rhat(split)
 
 
-def autocorrelation_lag(values: np.ndarray, mean: float, var: float, lag: int) -> float:
+def autocovariance_lag(values: np.ndarray, mean: float, lag: int) -> float:
     n = len(values)
-    if lag == 0:
-        return 1.0
-    if lag >= n or var <= 0.0:
+    if lag >= n:
         return 0.0
-    ac = float(np.dot(values[: n - lag] - mean, values[lag:] - mean)) / n
-    return ac / var
+    return float(np.dot(values[: n - lag] - mean, values[lag:] - mean)) / n
 
 
 def effective_sample_size(chains: Sequence[np.ndarray]) -> float:
-    m = len(chains)
-    n = len(chains[0])
-    means = [float(np.mean(c)) for c in chains]
-    vars_ = [float(np.var(c, ddof=1)) for c in chains]
+    orig_n = len(chains[0])
+    half = orig_n // 2
+    split = []
+    for c in chains:
+        split.append(c[:half])
+        split.append(c[orig_n - half :])
+
+    m = len(split)
+    n = half
+    means = [float(np.mean(c)) for c in split]
+    vars_ = [float(np.var(c, ddof=1)) for c in split]
     grand_mean = sum(means) / m
     w = sum(vars_) / m
-    b = n * sum((mu - grand_mean) ** 2 for mu in means) / (m - 1) if m >= 2 else 0.0
+    b = n * sum((mu - grand_mean) ** 2 for mu in means) / (m - 1)
+    total = float(m * n)
     if w <= 0.0:
-        return float(m * n)
-    var_hat = ((n - 1.0) / n) * w + b / n if m >= 2 else w
+        return total
+    var_hat = ((n - 1.0) / n) * w + b / n
+    if var_hat <= 0.0:
+        return total
 
     def rho_at(lag: int) -> float:
-        c_mean = (
-            sum(autocorrelation_lag(chains[i], means[i], vars_[i], lag) * vars_[i] for i in range(m))
-            / m
-        )
+        c_mean = sum(autocovariance_lag(split[i], means[i], lag) for i in range(m)) / m
         return 1.0 - (w - c_mean) / var_hat
 
-    rho_sum = -1.0
+    tau = -1.0
     k = 0
     while 2 * k + 1 <= n - 1:
         pair = rho_at(2 * k) + rho_at(2 * k + 1)
         if pair <= 0.0:
             break
-        rho_sum += 2.0 * pair
+        tau += 2.0 * pair
         k += 1
 
-    total = float(m * n)
-    if rho_sum <= 0.0:
+    if tau <= 0.0:
         return total
-    return max(1.0, min(total, total / rho_sum))
+    return max(1.0, min(total, total / tau))
 
 
 class MultivariateGaussian:
@@ -269,23 +355,25 @@ class MultivariateGaussian:
 
 
 def flat_lcdm_ez(z: float, omega_m: float) -> float:
-    return math.sqrt(omega_m * (1.0 + z) ** 3 + (1.0 - omega_m))
+    ez_sq = omega_m * (1.0 + z) ** 3 + (1.0 - omega_m)
+    return math.nan if ez_sq <= 0.0 else math.sqrt(ez_sq)
 
 
-def flat_lcdm_comoving_distance(z: float, h0: float, omega_m: float, n_sub: int = 64) -> float:
+def flat_lcdm_comoving_distance(z: float, h0: float, omega_m: float) -> float:
     if z <= 0.0:
         return 0.0
-    n = 2 if n_sub < 2 else (n_sub + 1 if n_sub % 2 == 1 else n_sub)
-    h = z / n
-    s = 1.0 / flat_lcdm_ez(0.0, omega_m) + 1.0 / flat_lcdm_ez(z, omega_m)
-    for i in range(1, n):
-        coeff = 4.0 if i % 2 == 1 else 2.0
-        s += coeff / flat_lcdm_ez(i * h, omega_m)
-    return (SPEED_OF_LIGHT_KM_S / h0) * (h / 3.0) * s
+    ol = 1.0 - omega_m
+    s = 0.0
+    for u, w in GL16_UNIT:
+        ez_sq = omega_m * (1.0 + z * u) ** 3 + ol
+        if ez_sq <= 0.0:
+            return math.nan
+        s += w / math.sqrt(ez_sq)
+    return (SPEED_OF_LIGHT_KM_S / h0) * z * s
 
 
-def flat_lcdm_distance_modulus(z: float, h0: float, omega_m: float, n_sub: int = 64) -> float:
-    d_l = (1.0 + z) * flat_lcdm_comoving_distance(z, h0, omega_m, n_sub)
+def flat_lcdm_distance_modulus(z: float, h0: float, omega_m: float) -> float:
+    d_l = (1.0 + z) * flat_lcdm_comoving_distance(z, h0, omega_m)
     return 5.0 * math.log10(d_l) + 25.0
 
 
@@ -300,17 +388,15 @@ class FlatLcdmToy:
         hz_err: Sequence[float],
         lower: Tuple[float, float] = (50.0, 0.10),
         upper: Tuple[float, float] = (90.0, 0.60),
-        n_quad: int = 64,
     ) -> None:
         self.z_mu = list(z_mu)
         self.mu_obs = list(mu_obs)
-        self.mu_err = list(mu_err)
+        self.inv_mu_err = [1.0 / e for e in mu_err]
         self.z_hz = list(z_hz)
         self.hz_obs = list(hz_obs)
-        self.hz_err = list(hz_err)
+        self.inv_hz_err = [1.0 / e for e in hz_err]
         self.lower = lower
         self.upper = upper
-        self.n_quad = n_quad
 
     def log_posterior(self, theta: np.ndarray) -> float:
         h0, om = float(theta[0]), float(theta[1])
@@ -322,11 +408,11 @@ class FlatLcdmToy:
         ):
             return -math.inf
         chi2 = 0.0
-        for z, obs, err in zip(self.z_mu, self.mu_obs, self.mu_err):
-            r = (flat_lcdm_distance_modulus(z, h0, om, self.n_quad) - obs) / err
+        for z, obs, inv_e in zip(self.z_mu, self.mu_obs, self.inv_mu_err):
+            r = (flat_lcdm_distance_modulus(z, h0, om) - obs) * inv_e
             chi2 += r * r
-        for z, obs, err in zip(self.z_hz, self.hz_obs, self.hz_err):
-            r = (h0 * flat_lcdm_ez(z, om) - obs) / err
+        for z, obs, inv_e in zip(self.z_hz, self.hz_obs, self.inv_hz_err):
+            r = (h0 * flat_lcdm_ez(z, om) - obs) * inv_e
             chi2 += r * r
         return -0.5 * chi2 if math.isfinite(chi2) else -math.inf
 
@@ -366,7 +452,7 @@ def run_adaptive_mh(
 ) -> ChainResult:
     theta = np.asarray(initial, dtype=np.float64).copy()
     d = len(theta)
-    rng = Rng.for_chain(cfg.seed, chain_id)
+    sampler = NormalSampler.for_chain(cfg.seed, chain_id)
     log_p = log_post(theta)
     assert math.isfinite(log_p), "initial point must have finite log-posterior"
 
@@ -375,11 +461,14 @@ def run_adaptive_mh(
         if cfg.scale_sq_override is not None
         else (2.38 * 2.38) / d
     )
+    scale = math.sqrt(scale_sq)
     prop_chol = cholesky_with_jitter(initial_cov, cfg.adapt_jitter, 12)
     assert prop_chol is not None, "initial_cov must be positive definite"
 
+    adapt_enabled = cfg.adapt_interval > 0 and cfg.burn_in > 0
     oc = OnlineCovariance(d)
-    oc.update(theta)
+    if adapt_enabled:
+        oc.update(theta)
 
     n_keep = retained_samples(cfg.n_steps, cfg.burn_in, cfg.thin)
     samples = np.zeros((n_keep, d), dtype=np.float64)
@@ -387,19 +476,20 @@ def run_adaptive_mh(
     write_idx = 0
     n_accepted = 0
     target_accept = 0.44 if d == 1 else 0.234
+    z = np.zeros(d, dtype=np.float64)
 
     for step in range(cfg.n_steps):
-        z = np.array([rng.next_standard_normal() for _ in range(d)], dtype=np.float64)
-        proposal = theta + math.sqrt(scale_sq) * (prop_chol @ z)
+        sampler.fill_standard_normals(z)
+        proposal = theta + scale * (prop_chol @ z)
         log_p_prop = log_post(proposal)
-        u = rng.next_f64_open()
+        u = sampler.next_f64_open()
         accepted = mh_accept(log_p, log_p_prop, u)
         if accepted:
             theta = proposal
             log_p = log_p_prop
             n_accepted += 1
 
-        if step < cfg.burn_in or cfg.adapt_interval > 0:
+        if adapt_enabled and step < cfg.burn_in:
             oc.update(theta)
 
         if cfg.tune_scale and step < cfg.burn_in:
@@ -407,13 +497,9 @@ def run_adaptive_mh(
             ind = 1.0 if accepted else 0.0
             log_s = max(-15.0, min(15.0, math.log(scale_sq) + gamma * (ind - target_accept)))
             scale_sq = math.exp(log_s)
+            scale = math.sqrt(scale_sq)
 
-        if (
-            cfg.adapt_interval > 0
-            and step >= cfg.adapt_start
-            and step < cfg.burn_in
-            and (step - cfg.adapt_start) % cfg.adapt_interval == 0
-        ):
+        if should_adapt_step(step, cfg.burn_in, cfg.adapt_start, cfg.adapt_interval):
             emp = oc.covariance()
             if emp is not None:
                 reg = emp + cfg.adapt_jitter * np.eye(d)
@@ -421,7 +507,7 @@ def run_adaptive_mh(
                 if L is not None:
                     prop_chol = L
 
-        if step >= cfg.burn_in and (step - cfg.burn_in) % cfg.thin == 0:
+        if should_record_step(step, cfg.burn_in, cfg.thin):
             samples[write_idx] = theta
             log_ps[write_idx] = log_p
             write_idx += 1
@@ -456,6 +542,7 @@ def run_multi_chain(
                 "mean": float(np.mean(pooled)),
                 "std": float(np.std(pooled, ddof=1)),
                 "rhat": split_rhat(traces),
+                "r_minus_1": gelman_rubin_r_minus_1(traces),
                 "ess": effective_sample_size(traces),
             }
         )

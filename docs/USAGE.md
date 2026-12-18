@@ -1,93 +1,90 @@
 # Usage Guide
 
-This guide explains how to use `CosmoRattle` (crate `cosmo_rattle`) for cosmological MCMC inference, implement custom likelihoods, tune `McmcConfig`, interpret convergence diagnostics, and run validation tests.
+This guide explains how to use `CosmoRattle` (crate `cosmo_rattle`) for cosmological MCMC inference, implement custom likelihoods, export GetDist/Cobaya chains, and run all validation suites.
 
 ---
 
 ## 1. Module Overview
 
-### `prng` (`src/prng.rt`)
+### `prng` (`src/prng.rt`) — Plain Rattle (`#[total]`)
 
-Deterministic random number generation built on `SplitMix64` seeding and `Xoshiro256**`:
+Pure integer PRNG core built on `SplitMix64` seeding and `Xoshiro256**`:
 
 - `SplitMix64::new(seed: u64)` / `next_u64(&mut self) -> u64`
-- `Rng::seed_from_u64(seed: u64) -> Rng` (falls back to a fixed non-zero state if all four words expand to zero)
-- `Rng::for_chain(master_seed: u64, chain_id: u64) -> Rng` (derives independent streams per chain)
-- `next_u64(&mut self) -> u64` / `next_u53(&mut self) -> u64`
-- `next_f64_unit(&mut self) -> f64` — uniform in `[0, 1)` (`mantissa * 2^-53`)
-- `next_f64_open(&mut self) -> f64` — uniform in `(0, 1)` (`(mantissa + 0.5) * 2^-53`, safe for `ln()`)
-- `next_standard_normal(&mut self) -> f64` — Box–Muller transform $\mathcal{N}(0, 1)$
+- `Rng::seed_from_u64(seed: u64) -> Rng` (guaranteed non-zero 4-word state)
+- `Rng::for_chain(master_seed: u64, chain_id: u64) -> Rng` (independent deterministic streams per chain)
+- `next_u64(&mut self) -> u64` / `next_u53(&mut self) -> u64` (strictly `< 2^53`)
 
-### `accept` (`src/accept.rt`)
+### `accept` (`src/accept.rt`) — Plain Rattle (`#[total]`)
 
-Small, `#[total]` plain-Rattle helpers for chain bookkeeping and acceptance:
+Pure `usize` chain scheduling and indexing invariants:
 
 - `clamp_index(idx, len) -> usize` (requires `0 < len`)
 - `retained_samples(n_steps, burn_in, thin) -> usize` (requires `0 < thin`)
-- `within_bounds(value, lo, hi) -> bool` — checks `value.is_finite() && lo <= value <= hi`
-- `mh_accept(log_p_curr, log_p_prop, u_open) -> bool` — rejects any non-finite proposal (`NaN`, `±inf`) and accepts iff `log(u_open) < log_p_prop - log_p_curr` (with automatic acceptance when `log_p_prop >= log_p_curr`)
+- `should_record_step(step, burn_in, thin) -> bool` (guaranteed `false` during burn-in)
+- `should_adapt_step(step, burn_in, adapt_start, adapt_interval) -> bool` (guaranteed `false` post-burn-in and when `adapt_interval == 0`)
+
+### `distributions` (`src/distributions.rs`)
+
+Floating-point sampling and NaN-safe acceptance built on top of `prng::Rng`:
+
+- `next_f64_unit(&mut Rng) -> f64` — uniform in `[0, 1)` via exact `INV_2_53` multiply
+- `next_f64_open(&mut Rng) -> f64` — uniform in `(0, 1)` (`>= 2^-54`, safe for `ln()`)
+- `NormalSampler` — wraps `Rng` with **Box–Muller `sin_cos()` spare-variate caching** (`next_standard_normal`, `fill_standard_normals`)
+- `within_bounds(value, lo, hi) -> bool` — finite + closed interval check
+- `mh_accept(log_p_curr, log_p_prop, u_open) -> bool` — strictly rejects non-finite proposals (`NaN`, `±inf`)
 
 ### `linalg` (`src/linalg.rs`)
 
-Matrices use flat row-major `Vec<f64>` storage of length `d * d`:
+Flat row-major `d x d` linear algebra with zero-allocation `_into` primitives:
 
-- `dot(a, b) -> f64`, `mat_vec(m, x, d) -> Vec<f64>`, `lower_mat_vec(l, z, d) -> Vec<f64>`
-- `identity_matrix(d)`, `diag_matrix(diag)`
-- `cholesky_lower(a, d) -> Option<Vec<f64>>` — returns `None` if not strictly positive definite
-- `cholesky_with_jitter(a, d, initial_jitter, max_attempts) -> Option<Vec<f64>>` — retries with `eps = initial_jitter * 10^k`
-- `log_det_from_cholesky(l, d) -> f64` — computes $2 \sum_i \ln L_{ii}$
-- `solve_lower(l, b, d)` / `solve_lower_t(l, y, d)` — triangular solves
-- `OnlineCovariance::new(dim)` — Welford online `update(&x)` and unbiased `covariance() -> Option<Vec<f64>>`
+- `dot`, `mat_vec`, `lower_mat_vec`, `add_scaled_lower_mat_vec` (fused `theta + scale * L * z`)
+- `identity_matrix`, `diag_matrix`, `log_det_from_cholesky`
+- `cholesky_lower` / `cholesky_lower_into`, `cholesky_with_jitter` / `cholesky_with_jitter_into`
+- `solve_lower` / `solve_lower_into`, `solve_lower_t`
+- `OnlineCovariance` — pre-allocated Welford accumulator (`update` allocates zero memory; `covariance_into` writes into a caller buffer)
 
 ### `diagnostics` (`src/diagnostics.rs`)
 
-- `chain_mean(values)`, `chain_var(values)` (unbiased, `n - 1` denominator)
-- `gelman_rubin_rhat(chains)` — classic $\hat{R}$ across `M >= 2` equal-length chains
-- `split_rhat(chains)` — splits each chain into first and second halves to catch within-chain drift
-- `autocorrelation_lag(values, mean, var, lag)` — biased `1/n` autocovariance divided by `var`
-- `effective_sample_size(chains)` — multi-chain Geyer initial-positive-sequence ESS
-- `summarise_parameter(chains) -> ChainSummary { mean, std, rhat, ess }`
+- `chain_mean`, `chain_var`
+- `gelman_rubin_rhat(chains)` — classic $\hat{R}$
+- `split_rhat(chains)` — split-chain $\hat{R}$ (Vehtari et al. 2021)
+- `gelman_rubin_r_minus_1(chains)` — cosmology $R - 1 = \mathrm{Var}(\bar{\theta}_m) / \overline{s^2_m}$ (Cobaya/GetDist convention)
+- `autocovariance_lag`, `autocorrelation_lag`
+- `effective_sample_size(chains)` — split-chain Geyer initial-positive-sequence ESS
+- `summarise_parameter(chains) -> ChainSummary { mean, std, rhat, r_minus_1, ess }`
 
 ### `likelihood` (`src/likelihood.rs`)
 
-- `LogPosterior` trait:
-  ```rust
-  pub trait LogPosterior {
-      fn dim(&self) -> usize;
-      fn log_posterior(&self, theta: &[f64]) -> f64;
-  }
-  ```
-- `FlatPrior::new(lower, upper)` — returns `0.0` inside box bounds, `-inf` outside
-- `GaussianPrior::new(mean, std)` — independent diagonal Gaussian log-prior
-- `MultivariateGaussian::new(mean, cov, prior)` — precomputes Cholesky factor once so each evaluation costs $O(d^2)$
-- `FlatLcdmToy` — synthetic flat $\Lambda$CDM distance-modulus $\mu(z)$ (composite Simpson integral for $D_C(z)$) + $H(z)$ $\chi^2$ likelihood with parameters `[H0, Omega_m]`
-- Helper functions: `flat_lcdm_ez`, `flat_lcdm_comoving_distance`, `flat_lcdm_luminosity_distance`, `flat_lcdm_distance_modulus`
+- `LogPosterior` trait (`dim(&self) -> usize`, `log_posterior(&self, theta: &[f64]) -> f64`)
+- `FlatPrior::new(lower, upper)` & `GaussianPrior::new(mean, std)` (precomputes `1 / std`)
+- `MultivariateGaussian::new(mean, cov, prior)` — precomputes Cholesky factor once; stack fast path (`[f64; 32]`) for zero heap allocation when $d \le 32$
+- `FlatLcdmToy::new(z_mu, mu_obs, mu_err, z_hz, hz_obs, hz_err, prior)` — flat $\Lambda$CDM distance-modulus + $H(z)$ likelihood using 16-point Gauss–Legendre `flat_lcdm_comoving_distance` ($< 10^{-13}$ relative error vs `scipy.integrate.quad`)
 
 ### `mcmc` (`src/mcmc.rs`)
 
-- `McmcConfig` — sampler controls (see Section 3)
-- `run_adaptive_mh(target, initial, initial_cov, config, chain_id) -> Chain`
-- `run_multi_chain(target, initials, initial_stds, config) -> SamplerResult`
-- `Chain` helpers: `n_retained()`, `acceptance_rate()`, `parameter_trace(param_idx)`
-- `SamplerResult` helpers: `max_rhat()`, `min_ess()`, `mean_acceptance_rate()`
+- `McmcConfig`, `Chain`, `SamplerResult`
+- `run_adaptive_mh(target, initial, initial_cov, config, chain_id)` — zero inner-loop heap allocations
+- `run_multi_chain` (sequential) & `run_multi_chain_parallel` (`Arc<P>` across OS threads, bit-for-bit identical output)
+- `export_getdist_chains(root, param_names, param_labels, &chains)` — writes `<root>_1.txt` ... and `<root>.paramnames` readable directly by `getdist.loadMCSamples`
 
 ---
 
 ## 2. Writing a Custom Cosmology Likelihood
 
-Implement `LogPosterior` and return `f64::NEG_INFINITY` whenever a point falls outside the prior or produces non-finite values:
+Implement `LogPosterior`, precompute constants/inverse uncertainties in `new`, avoid heap allocations in `log_posterior`, and return `f64::NEG_INFINITY` outside prior support:
 
 ```rust
+use std::sync::Arc;
 use cosmo_rattle::likelihood::{FlatPrior, GaussianPrior, LogPosterior};
-use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain};
+use cosmo_rattle::mcmc::{McmcConfig, run_multi_chain_parallel};
 
-/// Example: 2-parameter model [H0, Omega_m] with a Gaussian H0 prior and BAO constraint.
 pub struct CustomBaoLikelihood {
     pub box_prior: FlatPrior,
     pub h0_prior: GaussianPrior,
     pub z_obs: f64,
     pub h_obs: f64,
-    pub h_err: f64,
+    pub inv_h_err: f64,
 }
 
 impl LogPosterior for CustomBaoLikelihood {
@@ -101,29 +98,30 @@ impl LogPosterior for CustomBaoLikelihood {
         }
         let h0 = theta[0];
         let om = theta[1];
-        let ez = (om * (1.0 + self.z_obs).powi(3) + (1.0 - om)).sqrt();
-        let residual = (h0 * ez - self.h_obs) / self.h_err;
-        let log_like = -0.5 * residual * residual;
-        let log_prior = self.h0_prior.log_prior(&[h0]);
-        let total = log_like + log_prior;
+        let ez_sq = om * (1.0 + self.z_obs).powi(3) + (1.0 - om);
+        if ez_sq <= 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        let residual = (h0 * ez_sq.sqrt() - self.h_obs) * self.inv_h_err;
+        let total = -0.5 * residual * residual + self.h0_prior.log_prior(&[h0]);
         if total.is_finite() { total } else { f64::NEG_INFINITY }
     }
 }
 ```
 
-Then pass it directly to `run_multi_chain`:
+Run in parallel across 4 threads:
 
 ```rust
-let target = CustomBaoLikelihood {
+let target = Arc::new(CustomBaoLikelihood {
     box_prior: FlatPrior::new(vec![50.0, 0.1], vec![90.0, 0.6]),
     h0_prior: GaussianPrior::new(vec![67.4], vec![0.5]),
     z_obs: 0.51,
     h_obs: 90.0,
-    h_err: 2.0,
-};
-let cfg = McmcConfig::default_with_steps(20_000, 4_000, 12345);
+    inv_h_err: 0.5,
+});
+let cfg = McmcConfig::default_with_steps(40_000, 6_000, 12345);
 let initials = vec![vec![66.0, 0.28], vec![69.0, 0.35], vec![65.0, 0.32], vec![70.0, 0.25]];
-let res = run_multi_chain(&target, &initials, &[0.5, 0.02], &cfg);
+let res = run_multi_chain_parallel(target, &initials, &[0.5, 0.02], &cfg);
 ```
 
 ---
@@ -136,25 +134,26 @@ let res = run_multi_chain(&target, &initials, &[0.5, 0.02], &cfg);
 | `burn_in` | required | Initial steps discarded before recording samples |
 | `thin` | `1` | Retain every `thin`-th post-burn-in draw (`thin >= 1`) |
 | `adapt_start` | `200` | Step at which empirical covariance adaptation begins |
-| `adapt_interval` | `50` | Steps between Cholesky proposal updates (`0` disables adaptation) |
-| `adapt_jitter` | `1e-8` | Diagonal jitter added for numerical positive-definiteness |
+| `adapt_interval` | `50` | Steps between Cholesky updates (`0` disables adaptation) |
+| `adapt_jitter` | `1e-8` | Diagonal regularisation (use `1e-12` if parameters span $10^{-4}$ like $\Omega_b h^2$) |
 | `tune_scale` | `true` | Robbins–Monro log-scale tuning during burn-in only |
 | `scale_sq_override` | `None` | Overrides the Gelman–Roberts–Gilks default $s_d = 2.38^2 / d$ |
 | `seed` | required | Master 64-bit seed expanded into independent per-chain streams |
 
-**Ergodicity note:** Both empirical covariance adaptation and Robbins–Monro scale tuning are switched off once `step >= burn_in`, so the recorded post-burn-in chain is a homogeneous Markov chain with the exact target stationary distribution.
+---
+
+## 4. Loading Chains in GetDist
+
+```python
+from getdist import loadMCSamples
+
+samples = loadMCSamples("/tmp/cosmorattle_chains/lcdm", settings={"ignore_rows": 0.0})
+print(samples.getTable(limit=1).tableTex())
+```
 
 ---
 
-## 4. Interpreting Diagnostics
-
-- **Acceptance rate:** For smooth Gaussian-like posteriors, expect $\approx 0.44$ in $d = 1$ and $\approx 0.234$ as $d$ grows.
-- **Split-$\hat{R}$:** Aim for `max_rhat() < 1.01` (or `< 1.02` for quick checks) using at least 4 dispersed initial points.
-- **ESS:** Aim for `ESS >= 400–1000` per parameter for reliable posterior means, variances, and credible intervals.
-
----
-
-## 5. Testing & Cross-Checking
+## 5. Testing, Benchmarking & Cobaya Cross-Validation
 
 ### Python/NumPy reference suite
 
@@ -163,19 +162,7 @@ cd python_ref
 python3 -m unittest test_validation.py
 ```
 
-You can also import `cosmo_rattle_ref` directly to prototype a new likelihood or inspect bit-exact PRNG outputs:
-
-```python
-from cosmo_rattle_ref import Rng, McmcConfig, MultivariateGaussian, run_multi_chain
-
-r = Rng.for_chain(42, 0)
-print([r.next_u64() for _ in range(4)])
-# [1546998764402558742, 6990951692964543102, 12544586762248559009, 17057574109182124193]
-```
-
-### Quick syntax/numerics check with standard `rustc` (before Rattle is bootstrapped)
-
-Because `prng.rt` and `accept.rt` only add Rattle-specific attributes (`#![targets(...)]`, `#[total]`) and contract lines (`requires`, `ensures`), you can smoke-test the whole crate in `/tmp` with `rustc --edition 2024`:
+### Compiled native smoke test, GetDist export & Cobaya comparison (pre-bootstrap)
 
 ```bash
 python3 - <<'EOF'
@@ -196,7 +183,7 @@ def strip_rattle(text):
     return "\n".join(out) + "\n"
 for name in ["lib.rt", "prng.rt", "accept.rt"]:
     (dst / "src" / name.replace(".rt", ".rs")).write_text(strip_rattle((src / "src" / name).read_text()))
-for name in ["linalg.rs", "diagnostics.rs", "likelihood.rs", "mcmc.rs"]:
+for name in ["distributions.rs", "linalg.rs", "diagnostics.rs", "likelihood.rs", "mcmc.rs"]:
     shutil.copy(src / "src" / name, dst / "src" / name)
 (dst / "main.rs").write_text(strip_rattle((src / "examples/lcdm_demo/src/main.rt").read_text()))
 EOF
@@ -205,6 +192,10 @@ rustc --edition 2024 --crate-type lib --crate-name cosmo_rattle -O /tmp/cosmo_ra
 rustc --edition 2024 --test --crate-name cosmo_rattle -O /tmp/cosmo_rattle_rustc_check/src/lib.rs -o /tmp/cosmo_rattle_rustc_check/test_bin
 /tmp/cosmo_rattle_rustc_check/test_bin
 rustc --edition 2024 -O --extern cosmo_rattle=/tmp/cosmo_rattle_rustc_check/libcosmo_rattle.rlib /tmp/cosmo_rattle_rustc_check/main.rs -o /tmp/cosmo_rattle_rustc_check/lcdm_demo
-/tmp/cosmo_rattle_rustc_check/lcdm_demo
-rm -rf /tmp/cosmo_rattle_rustc_check
+mkdir -p /tmp/cosmorattle_chains
+/tmp/cosmo_rattle_rustc_check/lcdm_demo --export-dir /tmp/cosmorattle_chains
+
+# Compare directly against Python Cobaya + GetDist (requires cobaya & getdist)
+python python_ref/test_cobaya_comparison.py --export-dir /tmp/cosmorattle_chains
+rm -rf /tmp/cosmo_rattle_rustc_check /tmp/cosmorattle_chains
 ```

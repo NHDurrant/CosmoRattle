@@ -1,28 +1,40 @@
-//! CosmoRattle — Cosmology MCMC library in Rattle.
+//! CosmoRattle — High-performance Cosmology MCMC library in Rattle.
 //!
 //! Architecture (hybrid verification tiers):
-//! - Plain Rattle (`.rt`) modules carry formal AnTT `requires`/`ensures` contracts:
-//!   - `prng`: `#[total]` SplitMix64 seeding and Xoshiro256** generator
-//!   - `accept`: `#[total]` Metropolis–Hastings acceptance helpers & prior bounds
+//! - Plain Rattle (`.rt`) modules carry decidable AnTT `requires`/`ensures` contracts
+//!   over pure integer arithmetic (zero float-NaN proof deadlocks):
+//!   - `prng`: `#[total]` SplitMix64 seeding and Xoshiro256** integer stream
+//!   - `accept`: `#[total]` chain indexing, thinning counts, and burn-in/adaptation schedule
 //! - Rust-dialect (`.rs`) modules receive Rattle's automatic memory-safety proofs
-//!   (checked indexing and arithmetic) and can be progressively lifted to plain `.rt`:
-//!   - `linalg`: vector/matrix ops, Cholesky factorisation, triangular solves, online covariance
-//!   - `diagnostics`: split-R-hat (Gelman–Rubin), autocorrelation, Geyer initial-positive ESS
-//!   - `likelihood`: `LogPosterior` trait, flat/Gaussian priors, multivariate Gaussian, flat LCDM toy
-//!   - `mcmc`: adaptive Metropolis–Hastings sampler (Haario et al. 2001) & multi-chain runner
+//!   and host zero-allocation numerical hot paths:
+//!   - `distributions`: exact-constant uniform `[0, 1)`/`(0, 1)`, cached `sin_cos` Box–Muller,
+//!     and NaN-safe Metropolis–Hastings log-space acceptance
+//!   - `linalg`: zero-allocation Cholesky, triangular solves, and Welford `OnlineCovariance`
+//!   - `diagnostics`: split-R-hat, Gelman–Rubin R-1, autocovariance, and Geyer split-ESS
+//!   - `likelihood`: `LogPosterior` trait, priors, stack-fast-path `MultivariateGaussian`,
+//!     and Gauss–Legendre `FlatLcdmToy`
+//!   - `mcmc`: zero-allocation adaptive Metropolis–Hastings, parallel multi-chain runner,
+//!     and GetDist/Cobaya chain exporter
 
 #![targets("x86_64-linux")]
 
 pub mod accept;
 pub mod diagnostics;
+pub mod distributions;
 pub mod likelihood;
 pub mod linalg;
 pub mod mcmc;
 pub mod prng;
 
-pub use diagnostics::{ChainSummary, effective_sample_size, gelman_rubin_rhat, split_rhat};
+pub use diagnostics::{
+    ChainSummary, effective_sample_size, gelman_rubin_r_minus_1, gelman_rubin_rhat, split_rhat,
+};
+pub use distributions::{NormalSampler, mh_accept, within_bounds};
 pub use likelihood::{
     FlatLcdmToy, FlatPrior, GaussianPrior, LogPosterior, MultivariateGaussian, ParameterSpec,
 };
-pub use mcmc::{Chain, McmcConfig, SamplerResult, run_adaptive_mh, run_multi_chain};
-pub use prng::Rng;
+pub use mcmc::{
+    Chain, McmcConfig, SamplerResult, export_getdist_chains, run_adaptive_mh, run_multi_chain,
+    run_multi_chain_parallel,
+};
+pub use prng::{Rng, SplitMix64};

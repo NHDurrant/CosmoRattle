@@ -1,10 +1,15 @@
 # Copyright 2026
 # SPDX-License-Identifier: Apache-2.0
 
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "cosmo_rattle",
     deps = ["@rattle//library/std"],
     visibility = ["//visibility:public"],
+)
+
+rattle_test(
+    name = "cosmo_rattle_test",
+    crate = ":cosmo_rattle",
 )

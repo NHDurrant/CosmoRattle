@@ -3,9 +3,22 @@
 
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
+# Proved O3 binary (end-to-end verification + optimisation).
 rattle_binary(
     name = "lcdm_demo",
     o3 = True,
+    deps = [
+        "//:cosmo_rattle",
+        "@rattle//library/std",
+    ],
+)
+
+# Fast unproved benchmark binary (per Rattle large.md workflow: time & test before proving).
+rattle_binary(
+    name = "lcdm_demo_fast",
+    o3 = True,
+    proved = False,
+    whole_program = True,
     deps = [
         "//:cosmo_rattle",
         "@rattle//library/std",
